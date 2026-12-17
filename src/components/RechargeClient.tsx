@@ -31,7 +31,7 @@ export default function RechargeClient({
   const [user, setUser] = useState<UserInfo | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [key, setKey] = useState("");
-  const [redeemMsg, setRedeemMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [redeemMsg, setRedeemMsg] = useState<{ ok: boolean; text: string; keepKey?: boolean } | null>(null);
   const [redeeming, setRedeeming] = useState(false);
   const [buying, setBuying] = useState<string | null>(null);
   const [buyErr, setBuyErr] = useState("");
@@ -94,11 +94,28 @@ export default function RechargeClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ key: key.trim() }),
       });
-      const d = (await r.json()) as { credited?: number; user?: UserInfo; error?: string };
+      const d = (await r.json()) as {
+        credited?: number;
+        user?: UserInfo;
+        guestCreated?: boolean;
+        guestRecovered?: boolean;
+        error?: string;
+      };
       if (!r.ok || d.error) {
         setRedeemMsg({ ok: false, text: d.error || "兑换失败" });
+      } else if (d.guestRecovered) {
+        setRedeemMsg({ ok: true, text: `已找回对应的临时账号，当前余额 ${d.user?.points ?? 0} 点` });
+        setKey("");
+        window.dispatchEvent(new Event("tb:refresh"));
+        load();
       } else {
-        setRedeemMsg({ ok: true, text: `兑换成功，到账 ${d.credited} 点` });
+        setRedeemMsg({
+          ok: true,
+          keepKey: d.guestCreated,
+          text: d.guestCreated
+            ? `兑换成功，到账 ${d.credited} 点（已自动创建临时账号，无需注册）`
+            : `兑换成功，到账 ${d.credited} 点`,
+        });
         setKey("");
         window.dispatchEvent(new Event("tb:refresh"));
         load();
@@ -114,41 +131,42 @@ export default function RechargeClient({
     return <div className="h-64 animate-pulse rounded-2xl bg-slate-100" />;
   }
 
-  if (!user) {
-    return (
-      <div className="rounded-2xl border border-slate-200/80 bg-white px-7 py-14 text-center">
-        <p className="text-[15px] font-medium text-slate-700">登录后即可充值或兑换卡密</p>
-        <p className="mt-1.5 text-[13.5px] text-slate-400">
-          邮箱验证码登录，首次自动注册送 <b className="tabular-nums text-sky-600">{signupBonus}</b> 点
-        </p>
-        <button
-          type="button"
-          onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
-          className="mt-6 inline-flex h-10.5 items-center rounded-xl bg-sky-500 px-6 text-[14px] font-semibold text-white transition hover:bg-sky-600"
-        >
-          去登录 / 注册
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-8">
       {/* 当前账户 */}
-      <div className="flex items-center justify-between rounded-2xl border border-sky-200/80 bg-sky-50/60 px-6 py-4">
-        <div className="text-[14px] text-sky-900">
-          <span className="text-sky-600">当前账户</span>
-          <b className="ml-2">{user.username}</b>
+      {user && (
+        <div className="flex items-center justify-between rounded-2xl border border-sky-200/80 bg-sky-50/60 px-6 py-4">
+          <div className="text-[14px] text-sky-900">
+            <span className="text-sky-600">当前账户</span>
+            <b className="ml-2">{user.username}</b>
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[13px] text-sky-600">剩余</span>
+            <span className="text-[24px] font-bold tabular-nums leading-none text-sky-700">{user.points}</span>
+            <span className="text-[13px] text-sky-600">点</span>
+          </div>
         </div>
-        <div className="flex items-baseline gap-1.5">
-          <span className="text-[13px] text-sky-600">剩余</span>
-          <span className="text-[24px] font-bold tabular-nums leading-none text-sky-700">{user.points}</span>
-          <span className="text-[13px] text-sky-600">点</span>
+      )}
+
+      {/* 在线购买需登录（卡密兑换免注册，见下方） */}
+      {!user && ONLINE_PURCHASE_ENABLED && (
+        <div className="rounded-2xl border border-slate-200/80 bg-white px-7 py-10 text-center">
+          <p className="text-[15px] font-medium text-slate-700">登录后即可在线购买点数</p>
+          <p className="mt-1.5 text-[13.5px] text-slate-400">
+            邮箱验证码登录，首次自动注册送 <b className="tabular-nums text-sky-600">{signupBonus}</b> 点；闲鱼购买的卡密无需注册，直接在下方兑换
+          </p>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
+            className="mt-6 inline-flex h-10.5 items-center rounded-xl bg-sky-500 px-6 text-[14px] font-semibold text-white transition hover:bg-sky-600"
+          >
+            去登录 / 注册
+          </button>
         </div>
-      </div>
+      )}
 
       {/* 套餐购买 */}
-      {ONLINE_PURCHASE_ENABLED && (
+      {user && ONLINE_PURCHASE_ENABLED && (
       <section className="space-y-4">
         <div className="flex items-baseline justify-between">
           <h2 className="text-[17px] font-semibold text-slate-900">在线购买</h2>
@@ -208,7 +226,15 @@ export default function RechargeClient({
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6">
         <h2 className="text-[17px] font-semibold text-slate-900">卡密兑换</h2>
         <p className="mt-1 text-[13px] text-slate-400">
-          闲鱼购买的卡密在此兑换，整卡剩余点数一次性转入账户
+          {user ? (
+            <>
+              闲鱼购买的卡密在此兑换，整卡剩余点数一次性转入账户
+            </>
+          ) : (
+            <>
+              无需注册：输入闲鱼购买的卡密即可直接使用，系统自动创建临时账号，点数即时到账
+            </>
+          )}
           {xianyuKeyword && (
             <>
               ；点数用完可回闲鱼搜索「<b className="text-slate-600">{xianyuKeyword}</b>
@@ -248,6 +274,11 @@ export default function RechargeClient({
             >
               {redeemMsg.text}
             </p>
+            {redeemMsg.ok && redeemMsg.keepKey && (
+              <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-700">
+                请保存好这张卡密：换浏览器或清除缓存后，重新输入卡密即可找回上面的点数
+              </p>
+            )}
             {redeemMsg.ok && xianyuKeyword && (
               <p className="mt-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] text-sky-700">
                 点数用完了？回闲鱼搜索「<b>{xianyuKeyword}</b>」拍标准卡更划算（约 ¥0.5/点）
@@ -258,7 +289,7 @@ export default function RechargeClient({
       </section>
 
       {/* 最近订单 */}
-      {ONLINE_PURCHASE_ENABLED && (
+      {user && ONLINE_PURCHASE_ENABLED && (
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6">
         <h2 className="text-[17px] font-semibold text-slate-900">最近订单</h2>
         {orders.length === 0 ? (

@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
-import { findUserById, type User } from "./store";
+import { findUserById, isGuestUsername, type User } from "./store";
 import { adminPassword, hasPasswordHash } from "./password";
 
 export const USER_COOKIE = "tb_session";
@@ -68,6 +68,7 @@ export function publicUser(user: User) {
     points: user.points,
     role: user.role,
     hasPassword: hasPasswordHash(user.passwordHash),
+    isGuest: isGuestUsername(user.username),
   };
 }
 

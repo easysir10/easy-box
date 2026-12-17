@@ -30,20 +30,32 @@ export default async function Home() {
               </span>
             </h1>
             <p className="mt-3 max-w-2xl text-[15px] leading-[1.7] text-slate-500">
-              {SITE.description}。注册即送 <b className="text-sky-600">{signupBonus}</b> 点，处理完成 24
-              小时后自动清理，失败自动退点。
+              {SITE.description}。注册即送 <b className="text-sky-600">{signupBonus}</b>{" "}
+              点；闲鱼购买的卡密无需注册，输入卡密即可直接使用。处理完成 24 小时后自动清理，失败自动退点。
             </p>
           </div>
-          <span className="self-start rounded-full border border-sky-200/70 bg-sky-50 px-3.5 py-1.5 text-[12.5px] font-medium text-sky-700 lg:self-auto">
-            {ONLINE_PURCHASE_ENABLED
-              ? `注册送 ${signupBonus} 点 · 在线购买或闲鱼卡密充值`
-              : `注册送 ${signupBonus} 点 · 闲鱼购买卡密，站内兑换`}
-          </span>
+          <div className="flex shrink-0 flex-col items-start gap-3 self-start lg:items-end lg:self-auto">
+            <span className="rounded-full border border-sky-200/70 bg-sky-50 px-3.5 py-1.5 text-[12.5px] font-medium text-sky-700">
+              {ONLINE_PURCHASE_ENABLED
+                ? `注册送 ${signupBonus} 点 · 在线购买或闲鱼卡密充值`
+                : `注册送 ${signupBonus} 点 · 闲鱼购买卡密，站内兑换`}
+            </span>
+            <Link
+              href="/recharge"
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-sky-500 px-6 text-[14px] font-semibold text-white transition hover:bg-sky-600"
+            >
+              {ONLINE_PURCHASE_ENABLED ? "充值 / 兑换卡密" : "兑换卡密"}
+              <span className="rounded-md bg-white/20 px-1.5 py-0.5 text-[11px] font-medium">无需注册</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-4 w-4">
+                <path d="M5 12h14m-6-6 6 6-6 6" />
+              </svg>
+            </Link>
+          </div>
         </div>
 
         <ol className="mt-8 grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-3">
           {[
-            { step: "01", title: "注册账号", desc: `注册即送 ${signupBonus} 点，立即体验全部工具` },
+            { step: "01", title: "注册账号", desc: `注册即送 ${signupBonus} 点；已购卡密可免注册，输卡密直接用` },
             {
               step: "02",
               title: ONLINE_PURCHASE_ENABLED ? "充值点数" : "兑换卡密",

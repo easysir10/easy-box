@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 
-type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean };
+type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean };
 
 export default function UserStatus() {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -215,6 +215,14 @@ export default function UserStatus() {
   if (!user) {
     return (
       <div ref={wrapRef} className="relative flex items-center gap-2">
+        <Link
+          href="/recharge"
+          className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
+        >
+          <span className="h-2 w-2 rounded-full bg-sky-500" />
+          <span className="text-[13px] text-sky-700">{ONLINE_PURCHASE_ENABLED ? "充值 / 卡密兑换" : "卡密兑换"}</span>
+          <span className="rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">免注册</span>
+        </Link>
         <button
           onClick={() => {
             setPanelOpen((v) => !v);
@@ -386,6 +394,11 @@ export default function UserStatus() {
           {user.username.slice(0, 1).toUpperCase()}
         </span>
         <span className="hidden max-w-24 truncate sm:inline">{user.username}</span>
+        {user.isGuest && (
+          <span className="hidden rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 sm:inline">
+            临时
+          </span>
+        )}
         {user.role === "admin" && (
           <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-600">
             管理员
@@ -446,10 +459,18 @@ export default function UserStatus() {
         <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
           <p className="mb-4 text-[13px] text-slate-500">
             当前账号 <b className="text-slate-700">{user.username}</b>
+            {user.isGuest && (
+              <span className="ml-1.5 rounded-md bg-sky-50 px-2 py-0.5 text-[11.5px] text-sky-700">临时账号</span>
+            )}
             {!user.hasPassword && (
               <span className="ml-1.5 rounded-md bg-sky-50 px-2 py-0.5 text-[11.5px] text-sky-700">未设置密码</span>
             )}
           </p>
+          {user.isGuest && (
+            <p className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-[12.5px] leading-[1.6] text-sky-700">
+              临时账号无需注册，本浏览器内直接可用；换设备或清除缓存后，重新输入兑换时的卡密即可找回点数。也可在下方设置密码长期保存账号。
+            </p>
+          )}
           {user.hasPassword && (
             <label className="block text-[13px]">
               <span className="mb-1.5 block text-slate-500">旧密码</span>

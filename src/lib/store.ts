@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { execute, initSchema, query, queryOne, withTx, type Tx } from "./db";
-import { adminPassword, adminUsername, hashPassword } from "./password";
+import { adminPassword, adminUsername, hashPassword, NO_PASSWORD_SENTINEL } from "./password";
 import { SMS_CODE_TTL_MINUTES } from "./sms";
 import { EMAIL_CODE_TTL_MINUTES } from "./email";
 
@@ -467,6 +467,62 @@ export async function createCards(count: number, points: number, note?: string, 
 export async function listCards(limit = 200): Promise<Card[]> {
   const rows = await query<CardRow>("SELECT * FROM cards ORDER BY id DESC LIMIT ?", [limit]);
   return rows.map(toCard);
+}
+
+/** 按卡密查卡（含已使用的，用于免注册兑换与临时账号找回） */
+export async function findCardByKey(cardKey: string): Promise<Card | null> {
+  const r = await queryOne<CardRow>("SELECT * FROM cards WHERE card_key = ?", [cardKey.trim().toUpperCase()]);
+  return r ? toCard(r) : null;
+}
+
+/** 临时账号（免注册兑换卡密时自动创建）的用户名前缀：凭卡密可找回对应账号 */
+export function isGuestUsername(username: string): boolean {
+  return username.startsWith("guest_");
+}
+
+/** 在事务内创建临时账号：用户名 guest_ + 8 位随机字符，0 点、无密码（点数随后由兑换转入，不送注册点） */
+async function insertGuestUser(t: Tx, extra?: { channel?: string; signupIp?: string }): Promise<User> {
+  const now = Date.now();
+  let lastError: unknown = null;
+  for (let i = 0; i < 5; i++) {
+    const username = `guest_${Array.from({ length: 8 }, () => KEY_CHARS[crypto.randomInt(KEY_CHARS.length)]).join("")}`;
+    try {
+      const res = await t.execute(
+        "INSERT INTO users (username, password_hash, role, points, status, channel, signup_ip, created_at, updated_at) VALUES (?, ?, 'user', 0, 'active', ?, ?, ?, ?)",
+        [username, NO_PASSWORD_SENTINEL, extra?.channel ?? null, extra?.signupIp ?? null, now, now]
+      );
+      const row = await t.queryOne<UserRow>("SELECT * FROM users WHERE id = ?", [Number(res.insertId)]);
+      return toUser(row!);
+    } catch (e) {
+      lastError = e; // 用户名撞车（唯一键冲突）则换一个重试
+    }
+  }
+  throw lastError ?? new Error("创建临时账号失败");
+}
+
+/**
+ * 免注册兑换：为有效卡密自动创建临时账号（用户名 guest_ 开头，继承卡密投放渠道），
+ * 整卡点数转入临时账号，卡密置为已使用。全部在同一事务内，卡密无效/已用过返回 null。
+ */
+export async function redeemCardForNewGuest(
+  cardKey: string,
+  extra?: { signupIp?: string }
+): Promise<{ user: User; credited: number; balance: number } | null> {
+  const key = cardKey.trim().toUpperCase();
+  return withTx(async (t) => {
+    const cardRow = await t.queryOne<CardRow>("SELECT * FROM cards WHERE card_key = ? FOR UPDATE", [key]);
+    if (!cardRow) return null;
+    if (cardRow.status !== "active" || cardRow.points <= 0) return null;
+    const user = await insertGuestUser(t, { channel: cardRow.channel ?? undefined, signupIp: extra?.signupIp });
+    const now = Date.now();
+    await t.query("UPDATE cards SET points = 0, status = 'used', redeemed_by = ?, redeemed_at = ? WHERE id = ?", [
+      user.id,
+      now,
+      cardRow.id,
+    ]);
+    const balance = await addPoints(user.id, cardRow.points, "redeem", key, t);
+    return { user, credited: cardRow.points, balance };
+  });
 }
 
 /** 兑换卡密：整卡剩余点数转入用户账户，卡密置为已使用。返回到账点数；卡密无效/已用过返回 null */

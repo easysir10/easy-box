@@ -239,14 +239,24 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       {/* Login / Points Hint Banner */}
       {user === null && (
         <div className="flex flex-col gap-3 rounded-xl border border-sky-200/80 bg-sky-50/70 px-5 py-3.5 text-[14px] text-sky-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>登录后即可使用工具，新用户注册还赠送免费点数。</span>
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
-            className="h-8.5 shrink-0 self-start rounded-lg bg-sky-500 px-4 text-[13px] font-medium text-white transition hover:bg-sky-600 sm:self-auto"
-          >
-            去登录 / 注册
-          </button>
+          <span>
+            登录后即可使用工具，新用户注册赠送免费点数；闲鱼购买的卡密无需注册，兑换后可直接使用。
+          </span>
+          <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+            <Link
+              href="/recharge"
+              className="inline-flex h-8.5 items-center rounded-lg border border-sky-300 bg-white px-4 text-[13px] font-medium text-sky-700 transition hover:border-sky-400"
+            >
+              卡密免注册兑换
+            </Link>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
+              className="h-8.5 rounded-lg bg-sky-500 px-4 text-[13px] font-medium text-white transition hover:bg-sky-600"
+            >
+              去登录 / 注册
+            </button>
+          </div>
         </div>
       )}
 

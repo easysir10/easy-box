@@ -973,7 +973,12 @@ export default function AdminClient() {
                   {filteredUsers.map((u) => (
                     <tr key={u.id} className="hover:bg-slate-50/60">
                       <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">{u.id}</td>
-                      <td className="py-3 pr-4 text-[13.5px] font-medium text-slate-800">{u.username}</td>
+                      <td className="py-3 pr-4 text-[13.5px] font-medium text-slate-800">
+                        {u.username}
+                        {u.username.startsWith("guest_") && (
+                          <span className="ml-1.5 rounded-md bg-sky-50 px-1.5 py-0.5 text-[11px] font-normal text-sky-600">临时</span>
+                        )}
+                      </td>
                       <td className="py-3 pr-4 text-[13.5px] font-medium tabular-nums text-sky-700">{u.points}</td>
                       <td className="py-3 pr-4">
                         {u.status === "disabled" ? (

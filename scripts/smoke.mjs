@@ -198,6 +198,57 @@ let taskBonus = 0;
   check("bad key rejected", r.status === 404, `status=${r.status}`);
 }
 
+// ---------- 7.5 免注册临时账号：未登录直接兑换卡密 → 自动建号登录 → 凭卡密找回 ----------
+let guestCookie = "";
+let guestId = 0;
+{
+  const rg = await api(
+    "/api/admin/keys",
+    { method: "POST", body: JSON.stringify({ count: 1, points: 10, note: "smoke-guest", channel: "smoke-guest-channel" }) },
+    adminCookie
+  );
+  const gkey = (await rg.json()).keys?.[0] ?? "";
+  check("admin generate guest key", /^EB-/.test(gkey), gkey);
+
+  // 未登录兑换：自动创建临时账号（guest_ 前缀），无需邮箱验证码，不送注册点
+  const r = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: gkey }) });
+  const d = await r.json();
+  check(
+    "guest redeem auto-creates temp account",
+    r.ok && d.guestCreated === true && d.credited === 10 && /^guest_/.test(d.user?.username ?? "") && d.user?.isGuest === true,
+    `status=${r.status} username=${d.user?.username} ${d.error || ""}`
+  );
+  guestCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+  guestId = d.user?.id ?? 0;
+
+  // 临时账号会话可用，点数 = 卡密面值
+  const me = await api("/api/auth/me", {}, guestCookie);
+  const dm = await me.json();
+  check("guest session works", me.ok && dm.user?.isGuest === true && dm.user?.points === 10, `points=${dm.user?.points}`);
+
+  // 换设备 / 清缓存场景：未登录重输已用卡密 → 找回同一临时账号
+  const r2 = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: gkey }) });
+  const d2 = await r2.json();
+  check("used key recovers same guest account", r2.ok && d2.guestRecovered === true && d2.user?.id === guestId, `status=${r2.status} ${d2.error || ""}`);
+  const cookie2 = (r2.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+  const me2 = await api("/api/auth/me", {}, cookie2);
+  check("recovered session same account", me2.ok && (await me2.json()).user?.id === guestId);
+
+  // 普通账号兑换过的卡密，未登录重输不能找回（仅临时账号可凭卡密找回）
+  const r3 = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key }) });
+  check("registered-owned used key not recoverable anonymously", r3.status === 404, `status=${r3.status}`);
+
+  // 临时账号直接跑任务（真实买家路径）
+  const { PDFDocument } = await import("pdf-lib");
+  const gdoc = await PDFDocument.create();
+  gdoc.addPage([595, 842]);
+  const { job } = await submitAndWait("pdf-merge", [new File([await gdoc.save()], "g.pdf")], {}, guestCookie);
+  check("guest job done", job.status === "done", job.error || "");
+  const expectedGuestPoints = 10 - 1 + taskBonus; // 首次任务成功奖励对临时账号同样发放
+  const gp = await userPoints(guestCookie);
+  check("guest points after task", gp === expectedGuestPoints, `points=${gp} expected=${expectedGuestPoints}`);
+}
+
 // ---------- 8. PDF 合并 ----------
 {
   const { PDFDocument } = await import("pdf-lib");
@@ -331,6 +382,12 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
     `users=${byRef?.users} paid=${byRef?.paidOrders} revenue=${byRef?.revenueCents}`
   );
   check("channel attribution: card redeems", !!byCard && byCard.cardsRedeemed >= 1, `redeemed=${byCard?.cardsRedeemed}`);
+  const byGuest = (s.channels ?? []).find((c) => c.channel === "smoke-guest-channel");
+  check(
+    "channel attribution: guest inherits card channel",
+    !!byGuest && byGuest.users >= 1 && byGuest.cardsRedeemed >= 1,
+    `users=${byGuest?.users} redeemed=${byGuest?.cardsRedeemed}`
+  );
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
