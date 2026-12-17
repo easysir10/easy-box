@@ -1,0 +1,49 @@
+import fs from "fs";
+import path from "path";
+import { getJob, spendPoints, updateJob, UPLOAD_DIR } from "./store";
+import { jobOutputDir, jobUploadDir, listOutputFiles } from "./files";
+import { processTool } from "./processors";
+
+const MAX_CONCURRENT = Math.max(1, Number(process.env.JOB_CONCURRENCY || 2));
+const pending: string[] = [];
+let active = 0;
+
+export function enqueueJob(jobId: string) {
+  pending.push(jobId);
+  setImmediate(pump);
+}
+
+function pump() {
+  while (active < MAX_CONCURRENT && pending.length > 0) {
+    const id = pending.shift()!;
+    active++;
+    runJob(id)
+      .catch((e) => console.error("job", id, e))
+      .finally(() => {
+        active--;
+        pump();
+      });
+  }
+}
+
+async function runJob(jobId: string) {
+  const job = getJob(jobId);
+  if (!job || job.status !== "queued") return;
+  updateJob(jobId, { status: "processing" });
+  const outputDir = jobOutputDir(jobId);
+  fs.mkdirSync(outputDir, { recursive: true });
+  try {
+    await processTool(job.tool, {
+      inputDir: jobUploadDir(jobId),
+      outputDir,
+      params: job.params ?? {},
+      files: job.files.map((f) => ({ name: f.name, path: path.join(UPLOAD_DIR, jobId, f.name) })),
+    });
+    updateJob(jobId, { status: "done", outputs: listOutputFiles(outputDir), finishedAt: Date.now() });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });
+    // 失败自动退点
+    spendPoints(job.cardId, -job.cost);
+  }
+}
