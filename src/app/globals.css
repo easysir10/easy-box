@@ -1,6 +1,74 @@
 @import "tailwindcss";
 
+:root {
+  --surface-bg: #f8fafc;
+  --surface-card: #ffffff;
+  --ink-primary: #0f172a;
+  --ink-secondary: #64748b;
+  --ink-muted: #94a3b8;
+  --border-subtle: #e2e8f0;
+  --accent-sky: #0ea5e9;
+}
+
+@theme inline {
+  --font-sans:
+    var(--font-sans-latin),
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "HarmonyOS Sans SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  --font-mono:
+    var(--font-mono-code),
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    monospace;
+}
+
 body {
-  background: #f6f7f9;
-  color: #1f2937;
+  background-color: var(--surface-bg);
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@keyframes progress-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.animate-progress-indeterminate {
+  animation: progress-indeterminate 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }

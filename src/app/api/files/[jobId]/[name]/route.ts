@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
 import { NextResponse } from "next/server";
-import { currentCard } from "@/lib/auth";
+import { currentUser } from "@/lib/auth";
 import { getJob } from "@/lib/store";
 import { jobOutputDir, sanitizeName } from "@/lib/files";
 
@@ -11,10 +11,10 @@ export async function GET(
   { params }: { params: Promise<{ jobId: string; name: string }> }
 ) {
   const { jobId, name } = await params;
-  const card = await currentCard();
-  if (!card) return NextResponse.json({ error: "请先激活卡密" }, { status: 401 });
-  const job = getJob(jobId);
-  if (!job || job.cardId !== card.id || job.status !== "done") {
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  const job = await getJob(jobId);
+  if (!job || job.userId !== user.id || job.status !== "done") {
     return NextResponse.json({ error: "文件不存在" }, { status: 404 });
   }
   const safe = sanitizeName(name);

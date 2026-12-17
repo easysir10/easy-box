@@ -3,7 +3,8 @@
 ## 前置说明
 
 - 国内服务器必须完成 **域名备案** 才能用 80/443 提供服务；不想备案可用香港/海外服务器，但内地访问速度略差。
-- 部署后第一件事：**修改 ADMIN_PASSWORD**。卡密等于钱，`.data/db.json` 要定期备份。
+- 需要一个 MySQL 5.7+ / 8.0 实例（宝塔可直接装，或用 Docker 起一个 `mysql:8`）；首次启动自动建表。
+- 部署后第一件事：**修改 ADMIN_USERNAME / ADMIN_PASSWORD 与 AUTH_SECRET**（管理员账号首次启动自动内置，改 .env 重启即同步；数据库连接走 `MYSQL_*` 环境变量）。
 
 ## 方式一：Docker（推荐）
 
@@ -13,8 +14,16 @@ docker build -t easy-box .
 docker run -d --name easy-box \
   -p 3000:3000 \
   -v /data/easy-box/.data:/app/.data \
+  -e ADMIN_USERNAME=admin \
   -e ADMIN_PASSWORD=换成强密码 \
+  -e AUTH_SECRET=换成随机长字符串 \
+  -e MYSQL_HOST=172.17.0.1 \
+  -e MYSQL_USER=easybox \
+  -e MYSQL_PASSWORD=换成强密码 \
+  -e MYSQL_DATABASE=easy_box \
   -e JOB_CONCURRENCY=2 \
+  -e SIGNUP_BONUS_POINTS=5 \
+  -e PAY_PROVIDER=mock \
   --restart unless-stopped \
   easy-box
 ```
@@ -51,15 +60,16 @@ pm2 start npm --name easy-box -- start
 
 ## 备份
 
-只有两个东西需要备份：
+需要备份的东西：
 
-1. `.data/db.json` —— 全部卡密与任务记录（**丢了这个=丢了所有库存卡密**）。
+1. **MySQL 数据库** —— 用户、点数、卡密、订单全部在库里（**丢了=丢了所有用户资产与库存卡密**）。
+   mysqldump 示例：`0 4 * * * mysqldump -u easybox -p'密码' easy_box | gzip > /backup/easybox-$(date +\%F).sql.gz`
 2. `.data/outputs/` —— 未过期的处理结果（可选，会自动过期）。
-
-crontab 示例：`0 4 * * * cp /data/easy-box/.data/db.json /backup/db-$(date +\%F).json`
 
 ## 常见问题
 
 - **水印中文变方块**：系统缺中文字体，装 `fonts-noto-cjk`。
 - **大视频提交后无响应**：检查反代 `client_max_body_size` 和内存。
-- **卡密没扣点/没退点**：看 `.data/db.json` 是否可写（磁盘满会静默失败）。
+- **启动报数据库连接失败**：检查 `MYSQL_*` 环境变量与数据库白名单；首次启动会自动建表，无需手动导入。
+- **点数没扣/没退**：所有变动都记在 `point_ledger` 表里，可按用户查流水排查。
+- **接入真实支付**：实现 `src/lib/payment.ts` 的 `PayProvider`，回调验签后调用 `markOrderPaid()`（幂等），再设 `PAY_PROVIDER` 切换；mock 收银台仅用于演示。

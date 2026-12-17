@@ -1,7 +1,10 @@
 import fs from "fs";
 import path from "path";
 import JSZip from "jszip";
-import { OUTPUT_DIR, UPLOAD_DIR } from "./store";
+
+export const DATA_DIR = path.join(process.cwd(), ".data");
+export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
+export const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
 
 export function sanitizeName(name: string): string {
   const base = path

@@ -6,3 +6,5 @@ node_modules/
 .env.local
 server.pid
 .idea
+tsconfig.tsbuildinfo
+.smoke-/

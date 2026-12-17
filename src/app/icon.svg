@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <defs>
+    <linearGradient id="eb-bg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+  <rect width="32" height="32" rx="8" fill="url(#eb-bg)" />
+  <!-- Top face of isometric box -->
+  <path d="M16 6.5L24.5 11.2L16 15.9L7.5 11.2L16 6.5Z" fill="#FFFFFF" />
+  <!-- Left face -->
+  <path d="M7.5 12.6L15.2 16.9V25.5L7.5 21.2V12.6Z" fill="#E0F2FE" />
+  <!-- Right face -->
+  <path d="M24.5 12.6L16.8 16.9V25.5L24.5 21.2V12.6Z" fill="#BAE6FD" />
+</svg>

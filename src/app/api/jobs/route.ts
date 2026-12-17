@@ -1,17 +1,17 @@
 import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
-import { currentCard } from "@/lib/auth";
+import { currentUser } from "@/lib/auth";
 import { getTool } from "@/lib/pricing";
-import { createJob, getCard, spendPoints } from "@/lib/store";
+import { createJob, spendPoints, updateJob } from "@/lib/store";
 import { jobUploadDir, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
 
 export const maxDuration = 300;
 
 export async function POST(req: Request) {
-  const card = await currentCard();
-  if (!card) return NextResponse.json({ error: "请先激活卡密" }, { status: 401 });
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
 
   const form = await req.formData();
   const toolId = String(form.get("tool") ?? "");
@@ -39,15 +39,18 @@ export async function POST(req: Request) {
     }
   }
 
-  const fresh = getCard(card.id);
-  if (!fresh || fresh.disabled) return NextResponse.json({ error: "卡密不可用" }, { status: 403 });
-  if (fresh.points < tool.cost) {
-    return NextResponse.json({ error: `点数不足（本工具每次扣 ${tool.cost} 点，当前剩 ${fresh.points} 点）` }, { status: 400 });
+  // 原子扣点：余额不足或并发扣减时返回 null
+  const balance = await spendPoints(user.id, tool.cost, "spend");
+  if (balance === null) {
+    return NextResponse.json(
+      { error: `点数不足（本工具每次扣 ${tool.cost} 点，请充值或兑换卡密）` },
+      { status: 400 }
+    );
   }
-  spendPoints(card.id, -tool.cost);
 
-  const job = createJob({
-    cardId: card.id,
+  const job = await createJob({
+    id: crypto.randomUUID(),
+    userId: user.id,
     tool: tool.id,
     params,
     cost: tool.cost,
@@ -64,10 +67,8 @@ export async function POST(req: Request) {
     saved.push({ name: stored, size: files[i]!.size });
   }
   Object.assign(job, { files: saved });
+  await updateJob(job.id, { files: saved });
 
   enqueueJob(job.id);
-  return NextResponse.json({
-    jobId: job.id,
-    pointsLeft: getCard(card.id)?.points ?? 0,
-  });
+  return NextResponse.json({ jobId: job.id, pointsLeft: balance });
 }

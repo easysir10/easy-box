@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
-import { currentCard, publicCard } from "@/lib/auth";
+import { currentUser, publicUser } from "@/lib/auth";
+import { getSignupBonusPoints } from "@/lib/store";
 
 export async function GET() {
-  const card = await currentCard();
-  return NextResponse.json({ card: card ? publicCard(card) : null });
+  const user = await currentUser();
+  return NextResponse.json({
+    user: user ? publicUser(user) : null,
+    signupBonus: await getSignupBonusPoints(),
+  });
 }

@@ -13,10 +13,20 @@ export type ParamDef = {
   showIf?: { key: string; equals: string };
 };
 
+export type ToolCategory = "media" | "pdf" | "image" | "other";
+
+export const TOOL_CATEGORIES: { id: "all" | ToolCategory; label: string }[] = [
+  { id: "all", label: "全部工具" },
+  { id: "media", label: "音视频处理" },
+  { id: "pdf", label: "PDF 文档" },
+  { id: "image", label: "图片批量" },
+];
+
 export type ToolDef = {
   id: string;
   name: string;
   emoji: string;
+  category: ToolCategory;
   tagline: string;
   desc: string;
   cost: number;
@@ -34,6 +44,7 @@ export const TOOLS: ToolDef[] = [
     id: "video-compress",
     name: "视频压缩",
     emoji: "🎬",
+    category: "media",
     tagline: "微信发不出去？压到能发为止",
     desc: "输出 MP4(H.264+AAC)，兼容微信/QQ/网盘传输，可选压缩强度",
     cost: 2,
@@ -61,6 +72,7 @@ export const TOOLS: ToolDef[] = [
     id: "audio-extract",
     name: "视频提取音频",
     emoji: "🎵",
+    category: "media",
     tagline: "视频转 MP3 / M4A",
     desc: "从视频或音频文件中提取音轨，输出 MP3（通用）或 M4A（更小）",
     cost: 1,
@@ -87,6 +99,7 @@ export const TOOLS: ToolDef[] = [
     id: "audio-cut",
     name: "音频剪辑",
     emoji: "✂️",
+    category: "media",
     tagline: "截取片段 / 铃声制作",
     desc: "按起止秒数裁剪音频，输出 MP3。可用于做手机铃声、截取素材",
     cost: 1,
@@ -105,6 +118,7 @@ export const TOOLS: ToolDef[] = [
     id: "pdf-merge",
     name: "PDF 合并",
     emoji: "📎",
+    category: "pdf",
     tagline: "多个 PDF 合成一个",
     desc: "按上传顺序合并为单个 PDF，最多 20 个文件",
     cost: 1,
@@ -120,6 +134,7 @@ export const TOOLS: ToolDef[] = [
     id: "pdf-split",
     name: "PDF 拆分 / 提取页",
     emoji: "📄",
+    category: "pdf",
     tagline: "逐页拆分或抽取部分页",
     desc: "拆成单页 ZIP 包，或按页码范围（如 1-3,5,8-10）提取为新 PDF",
     cost: 1,
@@ -155,6 +170,7 @@ export const TOOLS: ToolDef[] = [
     id: "img2pdf",
     name: "图片转 PDF",
     emoji: "🖼️",
+    category: "pdf",
     tagline: "扫描件 / 图片合成 PDF",
     desc: "多张图片按顺序合成一个 PDF，支持按图片尺寸或 A4 排版",
     cost: 1,
@@ -181,6 +197,7 @@ export const TOOLS: ToolDef[] = [
     id: "image-compress",
     name: "图片批量压缩",
     emoji: "🗜️",
+    category: "image",
     tagline: "一次压一批，省空间不糊图",
     desc: "批量压缩/缩放图片，可选输出 JPG / WebP / PNG，打包 ZIP 下载",
     cost: 2,
@@ -210,6 +227,7 @@ export const TOOLS: ToolDef[] = [
     id: "image-watermark",
     name: "图片批量加水印",
     emoji: "💧",
+    category: "image",
     tagline: "防盗图，平铺水印最有效",
     desc: "批量添加文字水印，支持平铺 / 九宫格位置 / 透明度，打包 ZIP 下载",
     cost: 2,
@@ -253,6 +271,7 @@ export const TOOLS: ToolDef[] = [
     id: "image-rename",
     name: "图片批量改名",
     emoji: "📦",
+    category: "image",
     tagline: "前缀+序号，打包 ZIP",
     desc: "按「前缀+序号」规则批量重命名图片并打包下载",
     cost: 1,
@@ -284,6 +303,7 @@ export const TOOLS: ToolDef[] = [
     id: "pdf2word",
     name: "PDF 转 Word",
     emoji: "📝",
+    category: "pdf",
     tagline: "可编辑文档转换",
     desc: "基于 LibreOffice 的文档转换（二期上线）",
     cost: 2,
@@ -299,6 +319,7 @@ export const TOOLS: ToolDef[] = [
     id: "monitor-subscription",
     name: "监控提醒订阅",
     emoji: "📡",
+    category: "other",
     tagline: "降价 / 开票 / 考位提醒",
     desc: "定时监控 + 微信推送，按月订阅（二期上线）",
     cost: 0,
@@ -314,6 +335,7 @@ export const TOOLS: ToolDef[] = [
     id: "invite-maker",
     name: "电子请柬生成器",
     emoji: "💌",
+    category: "other",
     tagline: "婚礼 / 宝宝宴邀请函",
     desc: "选模板、填信息、生成专属 H5 请柬（三期上线）",
     cost: 0,
@@ -329,6 +351,7 @@ export const TOOLS: ToolDef[] = [
     id: "idphoto",
     name: "证件照排版",
     emoji: "🪪",
+    category: "image",
     tagline: "换底色 / 一寸二寸拼版",
     desc: "证件照规格处理，处理完自动删除（三期上线）",
     cost: 0,
@@ -344,6 +367,7 @@ export const TOOLS: ToolDef[] = [
     id: "video-subtitle",
     name: "视频转文字字幕",
     emoji: "💬",
+    category: "media",
     tagline: "语音转写 + SRT 字幕",
     desc: "语音识别生成字幕文件（三期上线）",
     cost: 0,
@@ -361,9 +385,54 @@ export function getTool(id: string): ToolDef | null {
   return TOOLS.find((t) => t.id === id) ?? null;
 }
 
-/** 卡密面值建议（闲鱼定价见 docs/闲鱼文案与定价.md） */
-export const CARD_PRODUCTS = [
-  { name: "体验卡", points: 5, price: "2.9~3.9 元" },
-  { name: "标准卡", points: 20, price: "9.9 元" },
-  { name: "畅享卡", points: 60, price: "19.9 元" },
+/**
+ * 点数套餐：网站在线购买与闲鱼卡密共用同一套面值体系。
+ * priceCents 为人民币分；调价只改这里，收银台与闲鱼卡密生成预设同步生效。
+ */
+export type PointsPackage = {
+  id: string;
+  name: string;
+  points: number;
+  priceCents: number;
+  perPoint: string;
+  tagline: string;
+  recommended: boolean;
+};
+
+export const POINTS_PACKAGES: PointsPackage[] = [
+  {
+    id: "starter",
+    name: "体验包",
+    points: 5,
+    priceCents: 290,
+    perPoint: "约 ¥0.6/点",
+    tagline: "首次尝鲜，应急处理 2~5 次刚好够用",
+    recommended: false,
+  },
+  {
+    id: "standard",
+    name: "标准包",
+    points: 20,
+    priceCents: 990,
+    perPoint: "约 ¥0.5/点",
+    tagline: "高频办公与电商修图主力，全站工具通用",
+    recommended: true,
+  },
+  {
+    id: "bulk",
+    name: "畅享包",
+    points: 60,
+    priceCents: 1990,
+    perPoint: "约 ¥0.33/点",
+    tagline: "批量处理性价比之选，点数长期有效",
+    recommended: false,
+  },
 ];
+
+export function getPointsPackage(id: string): PointsPackage | null {
+  return POINTS_PACKAGES.find((p) => p.id === id) ?? null;
+}
+
+export function formatPrice(cents: number): string {
+  return `¥${(cents / 100).toFixed(2).replace(/\.00$/, "")}`;
+}

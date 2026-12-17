@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { allJobs, OUTPUT_DIR, persist, UPLOAD_DIR } from "./store";
-import { jobOutputDir, jobUploadDir } from "./files";
+import { listFinishedJobs, updateJob } from "./store";
+import { jobOutputDir, jobUploadDir, OUTPUT_DIR, UPLOAD_DIR } from "./files";
 
 const RETAIN_MS = 24 * 3600 * 1000;
 const ORPHAN_MS = 48 * 3600 * 1000;
@@ -10,9 +10,9 @@ export function startCleanup() {
   const g = globalThis as unknown as { __tbCleanupStarted?: boolean };
   if (g.__tbCleanupStarted) return;
   g.__tbCleanupStarted = true;
-  const sweep = () => {
+  const sweep = async () => {
     try {
-      sweepOnce();
+      await sweepOnce();
     } catch (e) {
       console.error("cleanup failed", e);
     }
@@ -21,16 +21,15 @@ export function startCleanup() {
   setTimeout(sweep, 45 * 1000).unref();
 }
 
-function sweepOnce() {
+async function sweepOnce() {
   const now = Date.now();
-  for (const job of allJobs()) {
+  for (const job of await listFinishedJobs(now - RETAIN_MS, 500)) {
     const finished = job.finishedAt ?? job.createdAt;
     if ((job.status === "done" || job.status === "failed") && now - finished > RETAIN_MS) {
       fs.rmSync(jobUploadDir(job.id), { recursive: true, force: true });
       fs.rmSync(jobOutputDir(job.id), { recursive: true, force: true });
       if (job.outputs.length > 0) {
-        job.outputs = [];
-        void persist();
+        await updateJob(job.id, { outputs: [] });
       }
     }
   }

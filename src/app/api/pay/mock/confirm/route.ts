@@ -1,0 +1,28 @@
+import { NextResponse } from "next/server";
+import { getPayProvider } from "@/lib/payment";
+import { getOrder, markOrderPaid } from "@/lib/store";
+
+/**
+ * 模拟支付网关回调：把 pending 订单标记为已支付并上点（幂等）。
+ * 仅在 mock 渠道下开放；接入真实渠道后由 /api/pay/notify/[provider] 完成同样动作。
+ */
+export async function POST(req: Request) {
+  const provider = getPayProvider();
+  if (provider.id !== "mock") {
+    return NextResponse.json({ error: "当前支付渠道不支持模拟支付" }, { status: 400 });
+  }
+  const body = await req.json().catch(() => ({} as { orderNo?: string }));
+  const orderNo = typeof body.orderNo === "string" ? body.orderNo.trim() : "";
+  if (!orderNo) return NextResponse.json({ error: "缺少订单号" }, { status: 400 });
+
+  const order = await getOrder(orderNo);
+  if (!order) return NextResponse.json({ error: "订单不存在" }, { status: 404 });
+  if (order.provider !== "mock") return NextResponse.json({ error: "订单渠道不匹配" }, { status: 400 });
+
+  const paid = await markOrderPaid(orderNo, `mock_${Date.now()}`);
+  return NextResponse.json({
+    orderNo: paid?.orderNo ?? orderNo,
+    status: paid?.status ?? order.status,
+    points: paid?.points ?? order.points,
+  });
+}

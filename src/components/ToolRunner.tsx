@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
+import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 
 type JobState = {
   id: string;
@@ -10,6 +12,8 @@ type JobState = {
   outputs: { name: string; size: number }[];
   expired?: boolean;
 };
+
+type UserInfo = { id: number; username: string; points: number };
 
 function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -24,25 +28,94 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     return init;
   });
   const [files, setFiles] = useState<File[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
   const [job, setJob] = useState<JobState | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [err, setErr] = useState("");
   const [elapsed, setElapsed] = useState(0);
+  const [user, setUser] = useState<UserInfo | null | undefined>(undefined);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  useEffect(() => () => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    if (tickRef.current) clearInterval(tickRef.current);
+  const theme = getCategoryTheme(tool.category);
+
+  const loadUser = useCallback(async () => {
+    try {
+      const r = await fetch("/api/auth/me");
+      const d = (await r.json()) as { user: UserInfo | null };
+      setUser(d.user);
+    } catch {
+      // ignore network error
+    }
   }, []);
+
+  useEffect(() => {
+    loadUser();
+    const h = () => loadUser();
+    window.addEventListener("tb:refresh", h);
+    return () => {
+      window.removeEventListener("tb:refresh", h);
+      if (pollRef.current) clearInterval(pollRef.current);
+      if (tickRef.current) clearInterval(tickRef.current);
+    };
+  }, [loadUser]);
 
   const visible = (p: ParamDef) => !p.showIf || params[p.showIf.key] === p.showIf.equals;
 
   function pickFiles(list: FileList | null) {
-    if (!list) return;
-    const arr = Array.from(list).slice(0, tool.maxFiles);
-    setFiles(arr);
+    if (!list || list.length === 0) return;
+    const incoming = Array.from(list);
+    const maxBytes = tool.maxSizeMB * 1024 * 1024;
+    const oversized = incoming.filter((f) => f.size > maxBytes);
+    const valid = incoming.filter((f) => f.size > 0 && f.size <= maxBytes);
+
+    if (oversized.length > 0) {
+      setErr(
+        `有 ${oversized.length} 个文件超过单文件 ${tool.maxSizeMB}MB 限制，已自动忽略`
+      );
+    } else {
+      setErr("");
+    }
+
+    if (valid.length === 0) return;
+
+    if (tool.multiple) {
+      setFiles((prev) => {
+        const merged = [...prev, ...valid];
+        if (merged.length > tool.maxFiles) {
+          setErr(`最多支持 ${tool.maxFiles} 个文件，已截取前 ${tool.maxFiles} 个`);
+        }
+        return merged.slice(0, tool.maxFiles);
+      });
+    } else {
+      setFiles(valid.slice(0, 1));
+    }
+
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }
+
+  function removeFile(index: number) {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function moveFile(index: number, delta: -1 | 1) {
+    setFiles((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item!);
+      return next;
+    });
+  }
+
+  function resetAll() {
+    setFiles([]);
+    setJob(null);
     setErr("");
+    setElapsed(0);
   }
 
   async function submit() {
@@ -64,6 +137,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       const d = (await r.json()) as { jobId?: string; error?: string };
       if (!r.ok || !d.jobId) throw new Error(d.error || "提交失败");
       startPolling(d.jobId);
+      window.dispatchEvent(new Event("tb:refresh"));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "提交失败");
       setSubmitting(false);
@@ -91,162 +165,479 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   }
 
   const busy = job !== null && (job.status === "queued" || job.status === "processing");
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  const insufficientPoints = user !== undefined && user !== null && user.points < tool.cost;
+  const hasParams = tool.params.length > 0;
+  const isParamsModified = tool.params.some(
+    (p) => (params[p.key] ?? "") !== String(p.default)
+  );
+
+  function resetParams() {
+    const init: Record<string, string> = {};
+    for (const p of tool.params) init[p.key] = String(p.default);
+    setParams(init);
+  }
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl bg-white p-6 shadow-sm">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-4xl">{tool.emoji}</span>
-            <div>
-              <h1 className="text-xl font-bold">{tool.name}</h1>
-              <p className="text-sm text-gray-500">{tool.desc}</p>
-            </div>
-          </div>
-          <span className="rounded-full bg-amber-50 px-3 py-1 text-sm font-medium text-amber-600">
-            {tool.cost} 点/次
-          </span>
-        </div>
-      </div>
-
-      <div className="rounded-2xl bg-white p-6 shadow-sm">
-        {tool.params.length > 0 && (
-          <div className="mb-6 grid gap-4 sm:grid-cols-2">
-            {tool.params.filter(visible).map((p) => (
-              <label key={p.key} className="block text-sm">
-                <span className="mb-1 block font-medium">
-                  {p.label}
-                  {p.required && <span className="text-red-500"> *</span>}
-                </span>
-                {p.type === "select" ? (
-                  <select
-                    value={params[p.key] ?? ""}
-                    onChange={(e) => setParams({ ...params, [p.key]: e.target.value })}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
-                  >
-                    {p.options?.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : p.type === "range" ? (
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="range"
-                      min={p.min}
-                      max={p.max}
-                      step={p.step}
-                      value={params[p.key] ?? ""}
-                      onChange={(e) => setParams({ ...params, [p.key]: e.target.value })}
-                      className="flex-1 accent-amber-500"
-                    />
-                    <span className="w-10 text-right tabular-nums">{params[p.key]}</span>
-                  </div>
-                ) : (
-                  <input
-                    type={p.type === "number" ? "number" : "text"}
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    value={params[p.key] ?? ""}
-                    placeholder={p.placeholder}
-                    onChange={(e) => setParams({ ...params, [p.key]: e.target.value })}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
-                  />
-                )}
-                {p.help && <span className="mt-1 block text-xs text-gray-400">{p.help}</span>}
-              </label>
-            ))}
-          </div>
-        )}
-
-        <div
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            pickFiles(e.dataTransfer.files);
-          }}
-          className="rounded-xl border-2 border-dashed border-gray-300 p-8 text-center"
+      {/* Breadcrumb */}
+      <nav aria-label="面包屑" className="flex items-center gap-2 text-[13px] text-slate-400">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1 font-medium text-slate-500 transition hover:text-sky-600"
         >
-          <input
-            id="file-input"
-            type="file"
-            accept={tool.accept}
-            multiple={tool.multiple}
-            className="hidden"
-            onChange={(e) => pickFiles(e.target.files)}
-          />
-          <label htmlFor="file-input" className="cursor-pointer text-sm text-gray-500">
-            点击选择文件，或拖拽到此处
-            <span className="mt-1 block text-xs text-gray-400">
-              {tool.multiple ? `最多 ${tool.maxFiles} 个文件 · ` : ""}单文件 ≤ {tool.maxSizeMB}MB
-            </span>
-          </label>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="h-3.5 w-3.5"
+          >
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+          全部工具
+        </Link>
+        <span>/</span>
+        <span>{theme.label}</span>
+        <span>/</span>
+        <span className="font-medium text-slate-700">{tool.name}</span>
+      </nav>
+
+      {/* Tool Header */}
+      <div className="flex flex-col gap-5 rounded-2xl border border-slate-200/80 bg-white px-7 py-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-4.5">
+          <span
+            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${theme.iconBg} ${theme.iconText}`}
+          >
+            <ToolIcon id={tool.id} className="h-7 w-7" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-[22px] font-bold tracking-[-0.02em] text-slate-900 sm:text-[24px]">
+                {tool.name}
+              </h1>
+              <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[12.5px] text-slate-500">
+                {tool.multiple ? `最多 ${tool.maxFiles} 个` : "单文件"} · ≤ {tool.maxSizeMB}MB
+              </span>
+            </div>
+            <p className="mt-1.5 text-[14px] leading-[1.6] text-slate-500">{tool.desc}</p>
+          </div>
         </div>
 
-        {files.length > 0 && (
-          <ul className="mt-3 space-y-1 text-sm">
-            {files.map((f, i) => (
-              <li key={i} className="flex justify-between rounded bg-gray-50 px-3 py-1.5">
-                <span className="truncate">{f.name}</span>
-                <span className="text-gray-400">{fmtSize(f.size)}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <div className="mt-5 flex items-center gap-4">
-          <button
-            onClick={submit}
-            disabled={busy || submitting || files.length === 0}
-            className="rounded-lg bg-amber-500 px-6 py-2.5 font-medium text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {busy ? "处理中…" : `开始处理（扣 ${tool.cost} 点）`}
-          </button>
-          {err && <span className="text-sm text-red-500">{err}</span>}
+        <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-sky-50 px-4 py-2.5 text-sky-800 sm:self-auto">
+          <span className="text-[12.5px] text-sky-600">消耗</span>
+          <span className="text-[20px] font-bold tabular-nums text-sky-700">
+            {tool.cost}
+          </span>
+          <span className="text-[12.5px] text-sky-600">点/次</span>
         </div>
       </div>
 
-      {job && (
-        <div className="rounded-2xl bg-white p-6 shadow-sm">
-          {busy && (
-            <div className="flex items-center gap-3 text-sm text-gray-600">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-              正在处理，已用时 {elapsed} 秒，请勿关闭页面…
+      {/* Login / Points Hint Banner */}
+      {user === null && (
+        <div className="flex flex-col gap-3 rounded-xl border border-sky-200/80 bg-sky-50/70 px-5 py-3.5 text-[14px] text-sky-900 sm:flex-row sm:items-center sm:justify-between">
+          <span>登录后即可使用工具，新用户注册还赠送免费点数。</span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
+            className="h-8.5 shrink-0 self-start rounded-lg bg-sky-500 px-4 text-[13px] font-medium text-white transition hover:bg-sky-600 sm:self-auto"
+          >
+            去登录 / 注册
+          </button>
+        </div>
+      )}
+
+      {insufficientPoints && user && (
+        <div className="flex flex-col gap-3 rounded-xl border border-red-200/80 bg-red-50/70 px-5 py-3.5 text-[14px] text-red-700 sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            当前剩余 <b className="tabular-nums">{user.points}</b> 点，本工具每次需消耗{" "}
+            <b className="tabular-nums">{tool.cost}</b> 点。可以在充值页在线购买，或兑换闲鱼购买的卡密。
+          </span>
+          <Link
+            href="/recharge"
+            className="inline-flex h-8.5 shrink-0 items-center self-start rounded-lg bg-red-500 px-4 text-[13px] font-medium text-white transition hover:bg-red-600 sm:self-auto"
+          >
+            去充值
+          </Link>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className={hasParams ? "grid gap-6 lg:grid-cols-12" : "space-y-6"}>
+        {hasParams && (
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-7 lg:col-span-5">
+            <div className="mb-5 flex items-center justify-between">
+              <h2 className="text-[15.5px] font-semibold text-slate-900">参数设置</h2>
+              {isParamsModified && (
+                <button
+                  type="button"
+                  onClick={resetParams}
+                  className="text-[13px] text-slate-400 transition hover:text-sky-600"
+                >
+                  恢复默认
+                </button>
+              )}
             </div>
-          )}
-          {job.status === "done" && (
-            <div>
-              {job.expired || job.outputs.length === 0 ? (
-                <p className="text-sm text-gray-500">结果文件已过期（超过 24 小时），请重新提交。</p>
-              ) : (
-                <>
-                  <p className="mb-3 text-sm text-green-600">处理完成！文件 24 小时内可重复下载：</p>
-                  <ul className="space-y-2">
-                    {job.outputs.map((o) => (
-                      <li key={o.name}>
-                        <a
-                          href={`/api/files/${job.id}/${encodeURIComponent(o.name)}`}
-                          className="flex items-center justify-between rounded-lg border border-gray-200 px-4 py-2 text-sm hover:border-amber-400 hover:bg-amber-50"
+            <div className="space-y-5">
+              {tool.params.filter(visible).map((p) => {
+                const useSegmented =
+                  p.type === "select" && p.options && p.options.length <= 3;
+                return (
+                  <label key={p.key} className="block text-[14px]">
+                    <span className="mb-2 flex items-center justify-between font-medium text-slate-700">
+                      <span>
+                        {p.label}
+                        {p.required && <span className="ml-0.5 text-red-500">*</span>}
+                      </span>
+                      {p.type === "range" && (
+                        <span className="rounded-md bg-sky-50 px-2.5 py-0.5 text-[13px] font-semibold tabular-nums text-sky-700">
+                          {params[p.key]}
+                        </span>
+                      )}
+                    </span>
+
+                    {useSegmented ? (
+                      <div className="grid gap-2.5">
+                        {p.options!.map((o) => {
+                          const selected = (params[p.key] ?? "") === o.value;
+                          return (
+                            <button
+                              key={o.value}
+                              type="button"
+                              onClick={() => setParams({ ...params, [p.key]: o.value })}
+                              className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left text-[13.5px] transition ${
+                                selected
+                                  ? "border-sky-400 bg-sky-50 font-medium text-sky-900"
+                                  : "border-slate-200 bg-slate-50/50 text-slate-600 hover:border-slate-300 hover:bg-white"
+                              }`}
+                            >
+                              <span>{o.label}</span>
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                  selected
+                                    ? "border-sky-500 bg-sky-500"
+                                    : "border-slate-300 bg-white"
+                                }`}
+                              >
+                                {selected && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : p.type === "select" ? (
+                      <select
+                        value={params[p.key] ?? ""}
+                        onChange={(e) =>
+                          setParams({ ...params, [p.key]: e.target.value })
+                        }
+                        className="h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] text-slate-800 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                      >
+                        {p.options?.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : p.type === "range" ? (
+                      <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 px-4 py-3">
+                        <input
+                          type="range"
+                          min={p.min}
+                          max={p.max}
+                          step={p.step}
+                          value={params[p.key] ?? ""}
+                          onChange={(e) =>
+                            setParams({ ...params, [p.key]: e.target.value })
+                          }
+                          className="w-full cursor-pointer accent-sky-500"
+                        />
+                        <div className="mt-1.5 flex justify-between text-[12px] tabular-nums text-slate-400">
+                          <span>{p.min}</span>
+                          <span>{p.max}</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <input
+                        type={p.type === "number" ? "number" : "text"}
+                        min={p.min}
+                        max={p.max}
+                        step={p.step}
+                        value={params[p.key] ?? ""}
+                        placeholder={p.placeholder}
+                        onChange={(e) =>
+                          setParams({ ...params, [p.key]: e.target.value })
+                        }
+                        className="h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                      />
+                    )}
+                    {p.help && (
+                      <span className="mt-1.5 block text-[12.5px] text-slate-400">
+                        {p.help}
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Upload + Action + Result Column */}
+        <div className={hasParams ? "space-y-6 lg:col-span-7" : "space-y-6"}>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-[15.5px] font-semibold text-slate-900">上传文件</h2>
+              {files.length > 0 && (
+                <div className="flex items-center gap-3 text-[13px]">
+                  <span className="text-slate-500">
+                    已选 <b className="tabular-nums text-slate-800">{files.length}</b> 个 ·{" "}
+                    <b className="tabular-nums text-slate-800">{fmtSize(totalBytes)}</b>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFiles([])}
+                    disabled={busy}
+                    className="font-medium text-slate-400 transition hover:text-red-500 disabled:opacity-40"
+                  >
+                    清空
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                pickFiles(e.dataTransfer.files);
+              }}
+              onClick={() => !busy && fileInputRef.current?.click()}
+              className={`cursor-pointer rounded-2xl border-2 border-dashed px-6 py-11 text-center transition ${
+                isDragging
+                  ? "border-sky-400 bg-sky-50/70"
+                  : "border-slate-200 bg-slate-50/50 hover:border-sky-300 hover:bg-sky-50/30"
+              } ${busy ? "pointer-events-none opacity-60" : ""}`}
+            >
+              <input
+                ref={fileInputRef}
+                id="file-input"
+                type="file"
+                accept={tool.accept}
+                multiple={tool.multiple}
+                className="hidden"
+                onChange={(e) => pickFiles(e.target.files)}
+              />
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-white text-sky-500 ring-1 ring-slate-200/80">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-6 w-6"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" x2="12" y1="3" y2="15" />
+                </svg>
+              </div>
+              <p className="mt-3.5 text-[14.5px] font-medium text-slate-700">
+                {isDragging
+                  ? "松开即可添加文件"
+                  : files.length > 0 && tool.multiple
+                    ? "点击继续添加，或拖拽文件到此处"
+                    : "点击选择文件，或拖拽到此处"}
+              </p>
+              <p className="mt-1.5 text-[13px] text-slate-400">
+                {tool.multiple ? `最多 ${tool.maxFiles} 个文件 · ` : ""}
+                单文件不超过 {tool.maxSizeMB}MB
+              </p>
+            </div>
+
+            {files.length > 0 && (
+              <ul className="mt-4 max-h-64 space-y-2 overflow-auto pr-1 text-[13.5px]">
+                {files.map((f, i) => (
+                  <li
+                    key={`${f.name}-${f.size}-${i}`}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-slate-50/70 px-3.5 py-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {tool.multiple && (
+                        <span className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md bg-slate-200/80 text-[11.5px] font-semibold tabular-nums text-slate-600">
+                          {i + 1}
+                        </span>
+                      )}
+                      <span className="truncate text-slate-700">{f.name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="mr-1.5 text-[12.5px] tabular-nums text-slate-400">
+                        {fmtSize(f.size)}
+                      </span>
+                      {tool.multiple && files.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => moveFile(i, -1)}
+                            disabled={i === 0 || busy}
+                            aria-label="上移"
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-white hover:text-slate-700 disabled:opacity-30"
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5">
+                              <path d="m18 15-6-6-6 6" />
+                            </svg>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveFile(i, 1)}
+                            disabled={i === files.length - 1 || busy}
+                            aria-label="下移"
+                            className="rounded-md p-1.5 text-slate-400 hover:bg-white hover:text-slate-700 disabled:opacity-30"
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5">
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeFile(i)}
+                        disabled={busy}
+                        aria-label="移除文件"
+                        className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 disabled:opacity-30"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5">
+                          <path d="M18 6 6 18M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6">
+              <div className="flex flex-wrap items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={submit}
+                  disabled={busy || submitting || files.length === 0}
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-sky-500 px-7 text-[14.5px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {busy || submitting ? (
+                    <>
+                      <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                      处理中…
+                    </>
+                  ) : (
+                    <>开始处理（扣 {tool.cost} 点）</>
+                  )}
+                </button>
+                <span className="text-[13px] text-slate-400">失败自动退点</span>
+              </div>
+
+              {err && (
+                <p role="alert" className="text-[13px] font-medium text-red-600">
+                  {err}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Job Status & Results */}
+          {job && (
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
+              {busy && (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between text-[14.5px]">
+                    <div className="flex items-center gap-2.5 font-medium text-slate-800">
+                      <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-sky-500" />
+                      {job.status === "queued" ? "排队中…" : "正在处理文件，请勿关闭页面…"}
+                    </div>
+                    <span className="text-[13px] tabular-nums text-slate-500">
+                      已用时 {elapsed}s
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div className="animate-progress-indeterminate h-full w-1/3 rounded-full bg-sky-500" />
+                  </div>
+                </div>
+              )}
+
+              {job.status === "done" && (
+                <div>
+                  {job.expired || job.outputs.length === 0 ? (
+                    <p className="text-[14px] text-slate-500">
+                      结果文件已过期（超过 24 小时），请重新提交。
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-[15.5px] font-semibold text-slate-900">处理完成</p>
+                          <p className="mt-0.5 text-[13px] text-slate-400">
+                            耗时 {elapsed} 秒 · 文件 24 小时内可重复下载
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={resetAll}
+                          className="h-9 rounded-lg border border-slate-200 px-3.5 text-[13px] font-medium text-slate-600 transition hover:bg-slate-50"
                         >
-                          <span className="truncate">{o.name}</span>
-                          <span className="ml-4 shrink-0 text-gray-400">{fmtSize(o.size)}</span>
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </>
+                          继续处理
+                        </button>
+                      </div>
+
+                      <ul className="space-y-2.5">
+                        {job.outputs.map((o) => (
+                          <li key={o.name}>
+                            <a
+                              href={`/api/files/${job.id}/${encodeURIComponent(o.name)}`}
+                              className="group flex items-center justify-between gap-4 rounded-xl border border-sky-200/80 bg-sky-50/40 px-4.5 py-3.5 text-[14px] transition hover:border-sky-400 hover:bg-sky-50"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-800 group-hover:text-sky-700">
+                                  {o.name}
+                                </p>
+                                <p className="mt-0.5 text-[12.5px] tabular-nums text-slate-400">
+                                  {fmtSize(o.size)}
+                                </p>
+                              </div>
+                              <span className="inline-flex h-8.5 shrink-0 items-center rounded-lg bg-sky-500 px-4 text-[13px] font-medium text-white transition group-hover:bg-sky-600">
+                                下载
+                              </span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {job.status === "failed" && (
+                <div className="rounded-xl border border-red-200/80 bg-red-50/70 p-4 text-[14px] text-red-700">
+                  <p className="font-semibold">处理失败</p>
+                  <p className="mt-1 text-[13px] text-red-600">
+                    {job.error || "未知错误"}。本次消耗的 {tool.cost} 点已自动退回。
+                  </p>
+                </div>
               )}
             </div>
           )}
-          {job.status === "failed" && (
-            <p className="text-sm text-red-500">
-              处理失败：{job.error || "未知错误"}。本次消耗的 {tool.cost} 点已自动退回。
-            </p>
-          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

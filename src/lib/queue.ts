@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
-import { getJob, spendPoints, updateJob, UPLOAD_DIR } from "./store";
-import { jobOutputDir, jobUploadDir, listOutputFiles } from "./files";
+import { getJob, spendPoints, updateJob } from "./store";
+import { jobOutputDir, jobUploadDir, listOutputFiles, UPLOAD_DIR } from "./files";
 import { processTool } from "./processors";
 
 const MAX_CONCURRENT = Math.max(1, Number(process.env.JOB_CONCURRENCY || 2));
@@ -27,9 +27,9 @@ function pump() {
 }
 
 async function runJob(jobId: string) {
-  const job = getJob(jobId);
+  const job = await getJob(jobId);
   if (!job || job.status !== "queued") return;
-  updateJob(jobId, { status: "processing" });
+  await updateJob(jobId, { status: "processing" });
   const outputDir = jobOutputDir(jobId);
   fs.mkdirSync(outputDir, { recursive: true });
   try {
@@ -39,11 +39,15 @@ async function runJob(jobId: string) {
       params: job.params ?? {},
       files: job.files.map((f) => ({ name: f.name, path: path.join(UPLOAD_DIR, jobId, f.name) })),
     });
-    updateJob(jobId, { status: "done", outputs: listOutputFiles(outputDir), finishedAt: Date.now() });
+    await updateJob(jobId, {
+      status: "done",
+      outputs: listOutputFiles(outputDir),
+      finishedAt: Date.now(),
+    });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });
+    await updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });
     // 失败自动退点
-    spendPoints(job.cardId, -job.cost);
+    await spendPoints(job.userId, job.cost, "refund", job.id);
   }
 }

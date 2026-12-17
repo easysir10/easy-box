@@ -1,38 +1,136 @@
+import Link from "next/link";
 import { SITE } from "@/lib/site";
-import { TOOLS } from "@/lib/pricing";
+import { formatPrice, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
+import { getSignupBonusPoints } from "@/lib/store";
 import ToolGrid from "@/components/ToolGrid";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
   const active = TOOLS.filter((t) => t.enabled);
   const future = TOOLS.filter((t) => !t.enabled);
+  const signupBonus = await getSignupBonusPoints();
+
   return (
-    <div className="space-y-10">
-      <section className="rounded-2xl bg-white p-8 shadow-sm">
-        <h1 className="text-2xl font-bold sm:text-3xl">
-          {SITE.name} · 一站式在线工具
-        </h1>
-        <p className="mt-2 text-gray-500">{SITE.description}</p>
-        <ol className="mt-5 grid gap-2 text-sm text-gray-600 sm:grid-cols-3">
-          <li className="rounded-lg bg-gray-50 p-3">
-            <b className="text-amber-600">1</b> · 闲鱼拍下商品，自动发货获得卡密
-          </li>
-          <li className="rounded-lg bg-gray-50 p-3">
-            <b className="text-amber-600">2</b> · 右上角输入卡密激活点数
-          </li>
-          <li className="rounded-lg bg-gray-50 p-3">
-            <b className="text-amber-600">3</b> · 挑工具使用，按次扣点，失败自动退点
-          </li>
+    <div className="space-y-14">
+      {/* Minimalist Hero & 3-Step Guide */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white px-7 py-8 sm:px-10 sm:py-10">
+        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <h1 className="text-[28px] font-bold leading-[1.2] tracking-[-0.03em] text-slate-900 sm:text-[34px]">
+              {SITE.name === "EasyBox" ? (
+                <>
+                  Easy<span className="text-sky-600">Box</span>
+                </>
+              ) : (
+                SITE.name
+              )}
+              <span className="ml-3 text-[18px] font-medium tracking-normal text-slate-400 sm:text-[20px]">
+                在线工具箱
+              </span>
+            </h1>
+            <p className="mt-3 max-w-2xl text-[15px] leading-[1.7] text-slate-500">
+              {SITE.description}。注册即送 <b className="text-sky-600">{signupBonus}</b> 点，处理完成 24
+              小时后自动清理，失败自动退点。
+            </p>
+          </div>
+          <span className="self-start rounded-full border border-sky-200/70 bg-sky-50 px-3.5 py-1.5 text-[12.5px] font-medium text-sky-700 lg:self-auto">
+            注册送 {signupBonus} 点 · 在线购买或闲鱼卡密充值
+          </span>
+        </div>
+
+        <ol className="mt-8 grid gap-5 border-t border-slate-100 pt-7 sm:grid-cols-3">
+          {[
+            { step: "01", title: "注册账号", desc: `注册即送 ${signupBonus} 点，立即体验全部工具` },
+            { step: "02", title: "充值点数", desc: "网站在线购买，或兑换闲鱼购买的卡密" },
+            { step: "03", title: "选择使用", desc: "上传文件按次扣点，失败自动退回" },
+          ].map((item) => (
+            <li key={item.step} className="flex items-start gap-3.5">
+              <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-[12px] font-semibold tabular-nums text-sky-600">
+                {item.step}
+              </span>
+              <div className="min-w-0">
+                <p className="text-[14.5px] font-semibold text-slate-800">{item.title}</p>
+                <p className="mt-1 text-[13px] leading-[1.55] text-slate-500">{item.desc}</p>
+              </div>
+            </li>
+          ))}
         </ol>
       </section>
 
-      <section>
-        <h2 className="mb-4 text-lg font-semibold">全部工具</h2>
-        <ToolGrid tools={active} />
+      {/* Active Tools */}
+      <section className="space-y-5">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
+            全部工具
+          </h2>
+          <span className="text-[13px] text-slate-400">共 {active.length} 款在线可用</span>
+        </div>
+        <ToolGrid tools={active} filterable />
       </section>
 
+      {/* Points Packages */}
+      <section className="space-y-5">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
+            点数套餐
+          </h2>
+          <span className="text-[13px] text-slate-400">全站工具通用 · 点数长期有效</span>
+        </div>
+
+        <div className="grid gap-5 sm:grid-cols-3">
+          {POINTS_PACKAGES.map((pkg) => (
+            <div
+              key={pkg.id}
+              className={`rounded-2xl border p-6 ${
+                pkg.recommended
+                  ? "border-sky-300 bg-sky-50/40"
+                  : "border-slate-200/80 bg-white"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-[16px] font-semibold text-slate-900">{pkg.name}</h3>
+                  {pkg.recommended && (
+                    <span className="rounded-md bg-sky-500 px-2 py-0.5 text-[11.5px] font-medium text-white">
+                      推荐
+                    </span>
+                  )}
+                </div>
+                <span className="text-[12.5px] text-slate-400">{pkg.perPoint}</span>
+              </div>
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-[32px] font-bold leading-none tracking-[-0.03em] tabular-nums text-slate-900">
+                  {pkg.points}
+                </span>
+                <span className="text-[14px] text-slate-500">点</span>
+                <span className="ml-auto rounded-lg bg-slate-100/90 px-2.5 py-1 text-[13px] font-medium text-slate-700">
+                  {formatPrice(pkg.priceCents)}
+                </span>
+              </div>
+              <p className="mt-3.5 text-[13.5px] leading-[1.6] text-slate-500">
+                {pkg.tagline}
+              </p>
+              <Link
+                href="/recharge"
+                className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-500 text-[13.5px] font-semibold text-white transition hover:bg-sky-600"
+              >
+                立即购买
+              </Link>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Coming Soon */}
       {future.length > 0 && (
-        <section>
-          <h2 className="mb-4 text-lg font-semibold">即将上线</h2>
+        <section className="space-y-4">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-slate-700">
+              即将上线
+            </h2>
+            <span className="text-[13px] text-slate-400">后续更新免费，账户点数通用</span>
+          </div>
           <ToolGrid tools={future} />
         </section>
       )}

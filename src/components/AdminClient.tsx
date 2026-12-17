@@ -1,10 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { formatPrice, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
 
 type Stats = {
-  cards: number;
+  users: number;
   pointsOutstanding: number;
+  cards: number;
+  cardPointsOutstanding: number;
+  cardsAvailable: number;
+  ordersTotal: number;
+  ordersPaid: number;
+  revenueCents: number;
   jobsTotal: number;
   jobsDone: number;
   jobsFailed: number;
@@ -13,40 +21,103 @@ type Stats = {
   byTool: { id: string; name: string; total: number; done: number; failed: number }[];
 };
 
-type KeyRow = { key: string; points: number; totalPoints: number; createdAt: number; note?: string; disabled: boolean };
-type JobRow = { id: string; tool: string; status: string; cost: number; files: number; createdAt: number; error?: string };
+type KeyRow = {
+  key: string;
+  points: number;
+  totalPoints: number;
+  status: "active" | "used" | "disabled";
+  createdAt: number;
+  note?: string;
+};
+
+type UserRow = {
+  id: number;
+  username: string;
+  points: number;
+  status: "active" | "disabled";
+  createdAt: number;
+};
+
+type OrderRow = {
+  orderNo: string;
+  userId: number;
+  packageId: string;
+  points: number;
+  amountCents: number;
+  status: "pending" | "paid" | "expired";
+  provider: string;
+  createdAt: number;
+  paidAt?: number;
+};
+
+type JobRow = {
+  id: string;
+  tool: string;
+  status: string;
+  cost: number;
+  files: number;
+  createdAt: number;
+  error?: string;
+};
 
 function fmtTime(ts: number): string {
   return new Date(ts).toLocaleString("zh-CN", { hour12: false });
 }
 
+const TOOL_NAME_MAP = Object.fromEntries(TOOLS.map((t) => [t.id, t.name]));
+
 export default function AdminClient() {
   const [authed, setAuthed] = useState<boolean | null>(null);
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [stats, setStats] = useState<Stats | null>(null);
   const [cards, setCards] = useState<KeyRow[]>([]);
   const [jobs, setJobs] = useState<JobRow[]>([]);
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [signupBonus, setSignupBonus] = useState<number | null>(null);
+  const [signupBonusInput, setSignupBonusInput] = useState("");
+  const [settingsSaved, setSettingsSaved] = useState(false);
   const [count, setCount] = useState("10");
   const [points, setPoints] = useState("5");
   const [note, setNote] = useState("");
   const [created, setCreated] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<"cards" | "jobs" | "users" | "orders">("cards");
+  const [cardSearch, setCardSearch] = useState("");
+  const [userSearch, setUserSearch] = useState("");
 
-  const loadAll = useCallback(async () => {
-    const [rs, rk, rj] = await Promise.all([
-      fetch("/api/admin/stats"),
-      fetch("/api/admin/keys"),
-      fetch("/api/admin/jobs"),
-    ]);
-    if (rs.status === 401) {
-      setAuthed(false);
-      return;
+  const loadAll = useCallback(async (): Promise<boolean> => {
+    setRefreshing(true);
+    try {
+      const [rs, rk, rj, ru, ro, rset] = await Promise.all([
+        fetch("/api/admin/stats"),
+        fetch("/api/admin/keys"),
+        fetch("/api/admin/jobs"),
+        fetch("/api/admin/users"),
+        fetch("/api/admin/orders"),
+        fetch("/api/admin/settings"),
+      ]);
+      if (rs.status === 401) {
+        setAuthed(false);
+        return false;
+      }
+      setAuthed(true);
+      setStats(await rs.json());
+      setCards((await rk.json()).cards);
+      setJobs((await rj.json()).jobs);
+      setUsers((await ru.json()).users);
+      setOrders((await ro.json()).orders);
+      const settingsData = (await rset.json()) as { signupBonusPoints: number };
+      setSignupBonus(settingsData.signupBonusPoints);
+      setSignupBonusInput(String(settingsData.signupBonusPoints));
+      return true;
+    } finally {
+      setRefreshing(false);
     }
-    setAuthed(true);
-    setStats(await rs.json());
-    setCards((await rk.json()).cards);
-    setJobs((await rj.json()).jobs);
   }, []);
 
   useEffect(() => {
@@ -55,10 +126,10 @@ export default function AdminClient() {
 
   async function login() {
     setErr("");
-    const r = await fetch("/api/admin/login", {
+    const r = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ username: username.trim(), password }),
     });
     if (!r.ok) {
       const d = await r.json();
@@ -66,7 +137,13 @@ export default function AdminClient() {
       return;
     }
     setPassword("");
-    loadAll();
+    // 用管理员会话拉取数据；普通账号登录成功但无权限时在这里拦下
+    setAuthed(null);
+    const ok = await loadAll();
+    if (!ok) {
+      await fetch("/api/auth/logout", { method: "POST" });
+      setErr("该账号没有管理员权限");
+    }
   }
 
   async function generate() {
@@ -92,175 +169,587 @@ export default function AdminClient() {
     setTimeout(() => setCopied(false), 1500);
   }
 
-  if (authed === null) return <p className="text-sm text-gray-400">加载中…</p>;
+  async function copySingleKey(k: string) {
+    await navigator.clipboard.writeText(k);
+    setCopiedKey(k);
+    setTimeout(() => setCopiedKey(null), 1500);
+  }
+
+  function applyPreset(pkgId: string) {
+    const pkg = POINTS_PACKAGES.find((p) => p.id === pkgId);
+    if (!pkg) return;
+    setPoints(String(pkg.points));
+    const now = new Date();
+    setNote(`${pkg.name}-${now.getMonth() + 1}月${now.getDate()}日`);
+  }
+
+  const filteredCards = useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    if (!q) return cards;
+    return cards.filter(
+      (c) =>
+        c.key.toLowerCase().includes(q) ||
+        (c.note && c.note.toLowerCase().includes(q))
+    );
+  }, [cards, cardSearch]);
+
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return users;
+    return users.filter((u) => u.username.toLowerCase().includes(q));
+  }, [users, userSearch]);
+
+  const sortedByTool = useMemo(() => {
+    if (!stats?.byTool) return [];
+    return [...stats.byTool].sort((a, b) => b.total - a.total);
+  }, [stats]);
+
+  const maxToolJobs = useMemo(() => {
+    return Math.max(1, ...sortedByTool.map((t) => t.total));
+  }, [sortedByTool]);
+
+  if (authed === null) {
+    return (
+      <div className="flex items-center justify-center py-20 text-[14px] text-slate-400">
+        加载中…
+      </div>
+    );
+  }
 
   if (!authed) {
     return (
-      <div className="mx-auto max-w-sm rounded-2xl bg-white p-8 shadow-sm">
-        <h1 className="text-lg font-bold">管理后台</h1>
+      <div className="mx-auto max-w-sm rounded-2xl border border-slate-200/80 bg-white p-8">
+        <h1 className="text-[20px] font-bold tracking-[-0.02em] text-slate-900">管理后台</h1>
+        <p className="mt-1.5 text-[13px] text-slate-400">使用管理员账号登录（默认 admin，密码来自部署时的 ADMIN_PASSWORD）</p>
+        <input
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && login()}
+          autoComplete="username"
+          placeholder="管理员用户名"
+          className="mt-5 h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+        />
         <input
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && login()}
-          placeholder="管理密码"
-          className="mt-4 w-full rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
+          autoComplete="current-password"
+          placeholder="密码"
+          className="mt-3 h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
         />
         <button
           onClick={login}
-          className="mt-3 w-full rounded-lg bg-amber-500 py-2 font-medium text-white hover:bg-amber-600"
+          className="mt-3.5 h-10.5 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600"
         >
           登录
         </button>
-        {err && <p className="mt-2 text-sm text-red-500">{err}</p>}
+        {err && <p className="mt-2.5 text-[13px] text-red-500">{err}</p>}
       </div>
     );
   }
 
   return (
-    <div className="space-y-8">
-      <h1 className="text-xl font-bold">管理后台</h1>
+    <div className="space-y-7">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[22px] font-bold tracking-[-0.02em] text-slate-900">管理后台</h1>
+          <p className="mt-1 text-[13px] text-slate-400">
+            批量生成卡密、监控点数余量与工具调用热度
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={loadAll}
+            disabled={refreshing}
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3.5 text-[13px] font-medium text-slate-600 transition hover:border-sky-300 hover:text-sky-700 disabled:opacity-50"
+          >
+            {refreshing ? "刷新中…" : "刷新数据"}
+          </button>
+          <Link
+            href="/"
+            className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3.5 text-[13px] font-medium text-slate-600 transition hover:border-sky-300 hover:text-sky-700"
+          >
+            返回首页
+          </Link>
+        </div>
+      </div>
 
+      {/* KPI Cards */}
       {stats && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { label: "卡密总数", value: stats.cards },
-            { label: "未消耗点数", value: stats.pointsOutstanding },
-            { label: "任务总数", value: stats.jobsTotal },
-            { label: "消耗点数", value: stats.pointsSpent },
-          ].map((s) => (
-            <div key={s.label} className="rounded-xl bg-white p-4 shadow-sm">
-              <p className="text-xs text-gray-400">{s.label}</p>
-              <p className="mt-1 text-2xl font-bold tabular-nums">{s.value}</p>
-            </div>
-          ))}
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">注册用户</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
+              {stats.users}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">用户剩余点数</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-sky-600">
+              {stats.pointsOutstanding}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">累计收入（{stats.ordersPaid} 笔已付）</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-emerald-600">
+              {formatPrice(stats.revenueCents)}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">卡密库存（可用 {stats.cardsAvailable}）</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
+              {stats.cardPointsOutstanding}
+            </p>
+            <p className="mt-2 text-[12px] tabular-nums text-slate-400">共 {stats.cards} 张未消耗点数</p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">任务总数</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
+              {stats.jobsTotal}
+            </p>
+            <p className="mt-2 text-[12px] tabular-nums text-slate-400">
+              成功 {stats.jobsDone} · 失败 {stats.jobsFailed}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">累计消耗点数</p>
+            <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
+              {stats.pointsSpent}
+            </p>
+          </div>
         </div>
       )}
 
-      <section className="rounded-2xl bg-white p-6 shadow-sm">
-        <h2 className="font-semibold">生成卡密</h2>
-        <div className="mt-4 flex flex-wrap items-end gap-3">
-          <label className="text-sm">
-            <span className="mb-1 block text-gray-500">数量</span>
-            <input
-              type="number"
-              value={count}
-              min={1}
-              max={200}
-              onChange={(e) => setCount(e.target.value)}
-              className="w-24 rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
-            />
-          </label>
-          <label className="text-sm">
-            <span className="mb-1 block text-gray-500">每张点数</span>
-            <input
-              type="number"
-              value={points}
-              min={1}
-              onChange={(e) => setPoints(e.target.value)}
-              className="w-24 rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
-            />
-          </label>
-          <label className="flex-1 text-sm">
-            <span className="mb-1 block text-gray-500">备注（可选，如「体验卡-12月第1批」）</span>
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 outline-none focus:border-amber-500"
-            />
-          </label>
+      {/* Settings */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
+        <h2 className="text-[15.5px] font-semibold text-slate-900">站点设置</h2>
+        <p className="mt-1 text-[13px] text-slate-400">新用户注册赠送点数，立即生效</p>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <input
+            type="number"
+            value={signupBonusInput}
+            min={0}
+            max={10000}
+            onChange={(e) => {
+              setSignupBonusInput(e.target.value);
+              setSettingsSaved(false);
+            }}
+            className="h-10 w-36 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+          />
           <button
-            onClick={generate}
-            className="rounded-lg bg-amber-500 px-6 py-2 font-medium text-white hover:bg-amber-600"
+            type="button"
+            onClick={async () => {
+              const r = await fetch("/api/admin/settings", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ signupBonusPoints: Number(signupBonusInput) }),
+              });
+              const d = (await r.json()) as { signupBonusPoints?: number; error?: string };
+              if (r.ok) {
+                setSignupBonus(d.signupBonusPoints ?? null);
+                setSettingsSaved(true);
+              } else {
+                setErr(d.error || "保存失败");
+              }
+            }}
+            className="h-10 rounded-xl bg-sky-500 px-5 text-[13.5px] font-semibold text-white transition hover:bg-sky-600"
           >
-            生成
+            保存
           </button>
+          {settingsSaved && <span className="text-[13px] text-emerald-600">已保存</span>}
         </div>
-        {err && <p className="mt-2 text-sm text-red-500">{err}</p>}
-        {created.length > 0 && (
-          <div className="mt-4">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-500">新卡密 {created.length} 张：</span>
-              <button onClick={copyCreated} className="text-sm text-amber-600 hover:underline">
-                {copied ? "已复制" : "复制全部"}
+      </section>
+
+      {/* Generator + Tool Analytics */}
+      <div className="grid gap-6 lg:grid-cols-5">
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-7 lg:col-span-3">
+          <h2 className="text-[15.5px] font-semibold text-slate-900">批量生成卡密</h2>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {POINTS_PACKAGES.map((pkg) => (
+              <button
+                key={pkg.id}
+                type="button"
+                onClick={() => applyPreset(pkg.id)}
+                className="h-8 rounded-lg border border-sky-200/80 bg-sky-50 px-3 text-[12.5px] font-medium text-sky-700 transition hover:bg-sky-100"
+              >
+                {pkg.name} · {pkg.points}点
               </button>
+            ))}
+          </div>
+
+          <div className="mt-4 grid gap-3.5 sm:grid-cols-12">
+            <label className="sm:col-span-3">
+              <span className="mb-1.5 block text-[13px] text-slate-500">数量</span>
+              <input
+                type="number"
+                value={count}
+                min={1}
+                max={200}
+                onChange={(e) => setCount(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+              />
+            </label>
+            <label className="sm:col-span-3">
+              <span className="mb-1.5 block text-[13px] text-slate-500">每张点数</span>
+              <input
+                type="number"
+                value={points}
+                min={1}
+                onChange={(e) => setPoints(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+              />
+            </label>
+            <label className="sm:col-span-6">
+              <span className="mb-1.5 block text-[13px] text-slate-500">备注（可选）</span>
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="如 体验卡-12月第1批"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white"
+              />
+            </label>
+          </div>
+
+          <div className="mt-5 flex items-center gap-3">
+            <button
+              onClick={generate}
+              className="h-10 rounded-xl bg-sky-500 px-6 text-[14px] font-semibold text-white transition hover:bg-sky-600"
+            >
+              生成卡密
+            </button>
+            {err && <p className="text-[13px] text-red-500">{err}</p>}
+          </div>
+
+          {created.length > 0 && (
+            <div className="mt-5 rounded-xl border border-sky-200/80 bg-sky-50/40 p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-medium text-sky-900">
+                  新生成 {created.length} 张卡密
+                </span>
+                <button
+                  onClick={copyCreated}
+                  className="h-7.5 rounded-lg bg-sky-500 px-3 text-[12.5px] font-medium text-white transition hover:bg-sky-600"
+                >
+                  {copied ? "已复制" : "复制全部"}
+                </button>
+              </div>
+              <textarea
+                readOnly
+                value={created.join("\n")}
+                rows={Math.min(7, created.length)}
+                className="mt-3 w-full rounded-lg border border-slate-200 bg-white p-3.5 font-mono text-[13px] leading-6 text-slate-800 outline-none"
+              />
             </div>
-            <textarea
-              readOnly
-              value={created.join("\n")}
-              rows={Math.min(8, created.length)}
-              className="mt-2 w-full rounded-lg border border-gray-200 bg-gray-50 p-3 font-mono text-sm"
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-7 lg:col-span-2">
+          <h2 className="text-[15.5px] font-semibold text-slate-900">工具调用热度</h2>
+          {sortedByTool.length === 0 ? (
+            <p className="mt-8 text-center text-[13px] text-slate-400">暂无任务数据</p>
+          ) : (
+            <ul className="mt-5 space-y-3.5">
+              {sortedByTool.map((item) => {
+                const pct = Math.round((item.total / maxToolJobs) * 100);
+                return (
+                  <li key={item.id} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[13px]">
+                      <span className="text-slate-700">{item.name}</span>
+                      <span className="tabular-nums text-slate-500">
+                        <b className="text-slate-800">{item.total}</b> 次
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-sky-400"
+                        style={{ width: `${Math.max(item.total > 0 ? 5 : 0, pct)}%` }}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Records Tabs */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
+        <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTab("cards")}
+              className={`h-9 rounded-xl px-4 text-[13.5px] font-medium transition ${
+                tab === "cards"
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              最近卡密 ({cards.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("jobs")}
+              className={`h-9 rounded-xl px-4 text-[13.5px] font-medium transition ${
+                tab === "jobs"
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              最近任务 ({jobs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("users")}
+              className={`h-9 rounded-xl px-4 text-[13.5px] font-medium transition ${
+                tab === "users"
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              用户 ({users.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("orders")}
+              className={`h-9 rounded-xl px-4 text-[13.5px] font-medium transition ${
+                tab === "orders"
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              订单 ({orders.length})
+            </button>
+          </div>
+
+          {tab === "cards" && (
+            <input
+              value={cardSearch}
+              onChange={(e) => setCardSearch(e.target.value)}
+              placeholder="搜索卡密或备注…"
+              className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[13px] text-slate-700 placeholder:text-slate-400 outline-none focus:border-sky-400 focus:bg-white sm:w-64"
             />
+          )}
+          {tab === "users" && (
+            <input
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="搜索用户名…"
+              className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[13px] text-slate-700 placeholder:text-slate-400 outline-none focus:border-sky-400 focus:bg-white sm:w-64"
+            />
+          )}
+        </div>
+
+        {tab === "cards" ? (
+          <div className="mt-4 max-h-[28rem] overflow-auto">
+            {filteredCards.length === 0 ? (
+              <p className="py-12 text-center text-[14px] text-slate-400">暂无卡密记录</p>
+            ) : (
+              <table className="w-full text-[13.5px]">
+                <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-4 font-medium">卡密</th>
+                    <th className="py-2.5 pr-4 font-medium">剩余 / 总点数</th>
+                    <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 pr-4 font-medium">生成时间</th>
+                    <th className="py-2.5 font-medium">备注</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredCards.map((c) => {
+                    const ratio =
+                      c.totalPoints > 0 ? Math.round((c.points / c.totalPoints) * 100) : 0;
+                    return (
+                      <tr key={c.key} className="hover:bg-slate-50/60">
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[13px] text-slate-800">{c.key}</span>
+                            <button
+                              type="button"
+                              onClick={() => copySingleKey(c.key)}
+                              className="rounded px-2 py-0.5 text-[12px] text-slate-400 hover:bg-slate-100 hover:text-sky-600"
+                            >
+                              {copiedKey === c.key ? "已复制" : "复制"}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-16 text-[13px] font-medium tabular-nums text-slate-700">
+                              {c.points} / {c.totalPoints}
+                            </span>
+                            <div className="hidden h-1.5 w-18 overflow-hidden rounded-full bg-slate-100 sm:block">
+                              <div
+                                className="h-full rounded-full bg-sky-400"
+                                style={{ width: `${ratio}%` }}
+                              />
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 pr-4">
+                          {c.status === "disabled" ? (
+                            <span className="rounded-md bg-red-50 px-2.5 py-0.5 text-[12px] text-red-600">
+                              已禁用
+                            </span>
+                          ) : c.status === "used" || c.points <= 0 ? (
+                            <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[12px] text-slate-500">
+                              已兑换 / 用完
+                            </span>
+                          ) : (
+                            <span className="rounded-md bg-sky-50 px-2.5 py-0.5 text-[12px] text-sky-700">
+                              可兑换
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">
+                          {fmtTime(c.createdAt)}
+                        </td>
+                        <td className="py-3 text-[13px] text-slate-500">{c.note || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : (
+          <div className="mt-4 max-h-[28rem] overflow-auto">
+            {jobs.length === 0 ? (
+              <p className="py-12 text-center text-[14px] text-slate-400">暂无任务记录</p>
+            ) : (
+              <table className="w-full text-[13.5px]">
+                <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-4 font-medium">时间</th>
+                    <th className="py-2.5 pr-4 font-medium">工具</th>
+                    <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 pr-4 font-medium">扣点</th>
+                    <th className="py-2.5 font-medium">详情</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {jobs.map((j) => (
+                    <tr key={j.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">
+                        {fmtTime(j.createdAt)}
+                      </td>
+                      <td className="py-3 pr-4 text-[13.5px] font-medium text-slate-800">
+                        {TOOL_NAME_MAP[j.tool] || j.tool}
+                      </td>
+                      <td className="py-3 pr-4">
+                        <span
+                          className={`inline-flex rounded-md px-2.5 py-0.5 text-[12px] font-medium ${
+                            j.status === "done"
+                              ? "bg-emerald-50 text-emerald-700"
+                              : j.status === "failed"
+                                ? "bg-red-50 text-red-600"
+                                : "bg-sky-50 text-sky-700"
+                          }`}
+                        >
+                          {j.status === "done"
+                            ? "完成"
+                            : j.status === "failed"
+                              ? "失败（已退点）"
+                              : "进行中"}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4 text-[13.5px] font-medium tabular-nums text-slate-700">
+                        {j.cost}
+                      </td>
+                      <td className="py-3 text-[13px] text-slate-500">
+                        {j.error || `${j.files} 个文件`}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
-      </section>
 
-      <section className="rounded-2xl bg-white p-6 shadow-sm">
-        <h2 className="font-semibold">最近卡密（最多 200 张）</h2>
-        <div className="mt-3 max-h-96 overflow-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-gray-400">
-              <tr>
-                <th className="py-1.5 pr-4">卡密</th>
-                <th className="py-1.5 pr-4">剩余/总点数</th>
-                <th className="py-1.5 pr-4">生成时间</th>
-                <th className="py-1.5">备注</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cards.map((c) => (
-                <tr key={c.key} className="border-t border-gray-100">
-                  <td className="py-1.5 pr-4 font-mono">{c.key}</td>
-                  <td className="py-1.5 pr-4 tabular-nums">
-                    {c.points}/{c.totalPoints}
-                  </td>
-                  <td className="py-1.5 pr-4 text-gray-400">{fmtTime(c.createdAt)}</td>
-                  <td className="py-1.5 text-gray-500">{c.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+        {tab === "users" && (
+          <div className="mt-4 max-h-[28rem] overflow-auto">
+            {filteredUsers.length === 0 ? (
+              <p className="py-12 text-center text-[14px] text-slate-400">暂无用户</p>
+            ) : (
+              <table className="w-full text-[13.5px]">
+                <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-4 font-medium">ID</th>
+                    <th className="py-2.5 pr-4 font-medium">用户名</th>
+                    <th className="py-2.5 pr-4 font-medium">剩余点数</th>
+                    <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 font-medium">注册时间</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredUsers.map((u) => (
+                    <tr key={u.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">{u.id}</td>
+                      <td className="py-3 pr-4 text-[13.5px] font-medium text-slate-800">{u.username}</td>
+                      <td className="py-3 pr-4 text-[13.5px] font-medium tabular-nums text-sky-700">{u.points}</td>
+                      <td className="py-3 pr-4">
+                        {u.status === "disabled" ? (
+                          <span className="rounded-md bg-red-50 px-2.5 py-0.5 text-[12px] text-red-600">已禁用</span>
+                        ) : (
+                          <span className="rounded-md bg-emerald-50 px-2.5 py-0.5 text-[12px] text-emerald-700">正常</span>
+                        )}
+                      </td>
+                      <td className="py-3 text-[13px] tabular-nums text-slate-400">{fmtTime(u.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
 
-      <section className="rounded-2xl bg-white p-6 shadow-sm">
-        <h2 className="font-semibold">最近任务</h2>
-        <div className="mt-3 max-h-96 overflow-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-gray-400">
-              <tr>
-                <th className="py-1.5 pr-4">时间</th>
-                <th className="py-1.5 pr-4">工具</th>
-                <th className="py-1.5 pr-4">状态</th>
-                <th className="py-1.5 pr-4">扣点</th>
-                <th className="py-1.5">备注</th>
-              </tr>
-            </thead>
-            <tbody>
-              {jobs.map((j) => (
-                <tr key={j.id} className="border-t border-gray-100">
-                  <td className="py-1.5 pr-4 text-gray-400">{fmtTime(j.createdAt)}</td>
-                  <td className="py-1.5 pr-4">{j.tool}</td>
-                  <td className="py-1.5 pr-4">
-                    <span
-                      className={
-                        j.status === "done"
-                          ? "text-green-600"
-                          : j.status === "failed"
-                            ? "text-red-500"
-                            : "text-amber-600"
-                      }
-                    >
-                      {j.status === "done" ? "完成" : j.status === "failed" ? "失败" : "进行中"}
-                    </span>
-                  </td>
-                  <td className="py-1.5 pr-4 tabular-nums">{j.cost}</td>
-                  <td className="py-1.5 text-gray-400">{j.error || `${j.files} 个文件`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {tab === "orders" && (
+          <div className="mt-4 max-h-[28rem] overflow-auto">
+            {orders.length === 0 ? (
+              <p className="py-12 text-center text-[14px] text-slate-400">暂无订单</p>
+            ) : (
+              <table className="w-full text-[13.5px]">
+                <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                  <tr>
+                    <th className="py-2.5 pr-4 font-medium">订单号</th>
+                    <th className="py-2.5 pr-4 font-medium">用户 ID</th>
+                    <th className="py-2.5 pr-4 font-medium">点数 / 金额</th>
+                    <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 pr-4 font-medium">渠道</th>
+                    <th className="py-2.5 font-medium">下单时间</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {orders.map((o) => (
+                    <tr key={o.orderNo} className="hover:bg-slate-50/60">
+                      <td className="py-3 pr-4 font-mono text-[13px] text-slate-800">{o.orderNo}</td>
+                      <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-500">{o.userId}</td>
+                      <td className="py-3 pr-4 text-[13.5px] tabular-nums text-slate-700">
+                        {o.points} 点 · {formatPrice(o.amountCents)}
+                      </td>
+                      <td className="py-3 pr-4">
+                        {o.status === "paid" ? (
+                          <span className="rounded-md bg-emerald-50 px-2.5 py-0.5 text-[12px] text-emerald-700">已支付</span>
+                        ) : o.status === "pending" ? (
+                          <span className="rounded-md bg-sky-50 px-2.5 py-0.5 text-[12px] text-sky-700">待支付</span>
+                        ) : (
+                          <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[12px] text-slate-500">已过期</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4 text-[13px] text-slate-500">{o.provider}</td>
+                      <td className="py-3 text-[13px] tabular-nums text-slate-400">{fmtTime(o.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );
