@@ -1,6 +1,8 @@
 import crypto from "crypto";
 import { execute, initSchema, query, queryOne, withTx, type Tx } from "./db";
 import { adminPassword, adminUsername, hashPassword } from "./password";
+import { SMS_CODE_TTL_MINUTES } from "./sms";
+import { EMAIL_CODE_TTL_MINUTES } from "./email";
 
 export type User = {
   id: number;
@@ -9,6 +11,8 @@ export type User = {
   role: "user" | "admin";
   points: number;
   status: "active" | "disabled";
+  channel?: string;
+  signupIp?: string;
   createdAt: number;
 };
 
@@ -19,6 +23,7 @@ export type Card = {
   totalPoints: number;
   status: "active" | "used" | "disabled";
   note?: string;
+  channel?: string;
   redeemedBy?: number;
   redeemedAt?: number;
   createdAt: number;
@@ -64,6 +69,26 @@ export type LedgerEntry = {
   createdAt: number;
 };
 
+export type FeedbackType = "bug" | "suggestion";
+export type FeedbackStatus = "open" | "processing" | "resolved" | "closed";
+
+export type Feedback = {
+  id: number;
+  userId: number;
+  type: FeedbackType;
+  tool?: string;
+  content: string;
+  contact?: string;
+  status: FeedbackStatus;
+  reply?: string;
+  compensationPoints: number;
+  compensatedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type FeedbackWithUser = Feedback & { username: string };
+
 type UserRow = {
   id: number;
   username: string;
@@ -71,6 +96,8 @@ type UserRow = {
   role: string;
   points: number;
   status: string;
+  channel: string | null;
+  signup_ip: string | null;
   created_at: number;
 };
 
@@ -81,6 +108,7 @@ type CardRow = {
   total_points: number;
   status: string;
   note: string | null;
+  channel: string | null;
   redeemed_by: number | null;
   redeemed_at: number | null;
   created_at: number;
@@ -124,6 +152,21 @@ type LedgerRow = {
   created_at: number;
 };
 
+type FeedbackRow = {
+  id: number;
+  user_id: number;
+  type: string;
+  tool: string | null;
+  content: string;
+  contact: string | null;
+  status: string;
+  reply: string | null;
+  compensation_points: number;
+  compensated_at: number | null;
+  created_at: number;
+  updated_at: number;
+};
+
 function parseJson<T>(v: unknown, fallback: T): T {
   if (v == null) return fallback;
   if (typeof v === "string") {
@@ -144,6 +187,8 @@ function toUser(r: UserRow): User {
     role: (r.role === "admin" ? "admin" : "user"),
     points: r.points,
     status: r.status as User["status"],
+    channel: r.channel ?? undefined,
+    signupIp: r.signup_ip ?? undefined,
     createdAt: r.created_at,
   };
 }
@@ -156,6 +201,7 @@ function toCard(r: CardRow): Card {
     totalPoints: r.total_points,
     status: r.status as Card["status"],
     note: r.note ?? undefined,
+    channel: r.channel ?? undefined,
     redeemedBy: r.redeemed_by ?? undefined,
     redeemedAt: r.redeemed_at ?? undefined,
     createdAt: r.created_at,
@@ -206,6 +252,25 @@ function toLedger(r: LedgerRow): LedgerEntry {
   };
 }
 
+function toFeedback(r: FeedbackRow): Feedback {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    type: r.type === "suggestion" ? "suggestion" : "bug",
+    tool: r.tool ?? undefined,
+    content: r.content,
+    contact: r.contact ?? undefined,
+    status: (["open", "processing", "resolved", "closed"].includes(r.status)
+      ? r.status
+      : "open") as FeedbackStatus,
+    reply: r.reply ?? undefined,
+    compensationPoints: r.compensation_points,
+    compensatedAt: r.compensated_at ?? undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
 // ---------------- users ----------------
 
 export async function findUserById(id: number): Promise<User | null> {
@@ -218,18 +283,19 @@ export async function findUserByUsername(username: string): Promise<User | null>
   return r ? toUser(r) : null;
 }
 
-/** 注册新用户并赠送点数（点数在 settings 里可配置） */
+/** 注册新用户并赠送点数（点数在 settings 里可配置）；channel 为注册来源归因（如闲鱼商品缩写） */
 export async function createUser(
   username: string,
   passwordHash: string,
   bonusPoints: number,
-  role: "user" | "admin" = "user"
+  role: "user" | "admin" = "user",
+  extra?: { channel?: string; signupIp?: string }
 ): Promise<User> {
   const now = Date.now();
   return withTx(async (tx) => {
     const res = await tx.execute(
-      "INSERT INTO users (username, password_hash, role, points, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
-      [username, passwordHash, role, bonusPoints, now, now]
+      "INSERT INTO users (username, password_hash, role, points, status, channel, signup_ip, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?)",
+      [username, passwordHash, role, bonusPoints, extra?.channel ?? null, extra?.signupIp ?? null, now, now]
     );
     const userId = Number(res.insertId);
     if (bonusPoints > 0) {
@@ -270,6 +336,11 @@ export async function ensureAdminUser(): Promise<void> {
 
 export async function setUserStatus(userId: number, status: "active" | "disabled"): Promise<void> {
   await query("UPDATE users SET status = ?, updated_at = ? WHERE id = ?", [status, Date.now(), userId]);
+}
+
+/** 设置/修改当前账号密码（登录态下操作） */
+export async function setUserPassword(userId: number, passwordHash: string): Promise<void> {
+  await query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", [passwordHash, Date.now(), userId]);
 }
 
 export async function listUsers(limit = 200): Promise<User[]> {
@@ -335,6 +406,31 @@ export async function listLedger(userId: number, limit = 20): Promise<LedgerEntr
   return rows.map(toLedger);
 }
 
+/** 同 IP 时间窗口内的注册数（注册赠送防薅羊毛：超过上限的注册不再送点） */
+export async function countRecentSignupsByIp(ip: string, windowMs: number): Promise<number> {
+  const r = await queryOne<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM users WHERE signup_ip = ? AND created_at > ?",
+    [ip, Date.now() - windowMs]
+  );
+  return Number(r?.c ?? 0);
+}
+
+/** 首次任务成功奖励：每用户只发一次（幂等），返回实发点数；未配置或已发过返回 0 */
+export async function awardFirstTaskBonus(userId: number): Promise<number> {
+  const bonus = await getTaskBonusPoints();
+  if (bonus <= 0) return 0;
+  return withTx(async (t) => {
+    await t.queryOne("SELECT id FROM users WHERE id = ? FOR UPDATE", [userId]);
+    const existing = await t.queryOne<{ id: number }>(
+      "SELECT id FROM point_ledger WHERE user_id = ? AND reason = 'task_bonus' LIMIT 1",
+      [userId]
+    );
+    if (existing) return 0;
+    await addPoints(userId, bonus, "task_bonus", "first-job", t);
+    return bonus;
+  });
+}
+
 // ---------------- 卡密 ----------------
 
 const KEY_CHARS = "2346789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -345,14 +441,14 @@ function genKey(): string {
   return `EB-${group()}-${group()}-${group()}`;
 }
 
-export async function createCards(count: number, points: number, note?: string): Promise<Card[]> {
+export async function createCards(count: number, points: number, note?: string, channel?: string): Promise<Card[]> {
   const now = Date.now();
   const made: Card[] = [];
   for (let i = 0; i < count; i++) {
     const key = genKey();
     const res = await execute(
-      "INSERT INTO cards (card_key, points, total_points, status, note, created_at) VALUES (?, ?, ?, 'active', ?, ?)",
-      [key, points, points, note ?? null, now]
+      "INSERT INTO cards (card_key, points, total_points, status, note, channel, created_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
+      [key, points, points, note ?? null, channel ?? null, now]
     );
     made.push({
       id: Number(res.insertId),
@@ -361,6 +457,7 @@ export async function createCards(count: number, points: number, note?: string):
       totalPoints: points,
       status: "active",
       note,
+      channel,
       createdAt: now,
     });
   }
@@ -532,8 +629,10 @@ export async function listOrders(limit = 200): Promise<Order[]> {
  * 标记订单已支付并给用户上点。
  * 幂等：仅当订单仍为 pending 时生效，重复回调不会重复加点。
  * 真实支付回调与模拟支付都走这里。
+ * 首充奖励：若配置 > 0 且该用户此前没有已支付订单，额外加送一次。
  */
 export async function markOrderPaid(orderNo: string, providerTradeNo?: string): Promise<Order | null> {
+  const firstBonus = await getFirstRechargeBonusPoints();
   return withTx(async (t) => {
     const orderRow = await t.queryOne<OrderRow>("SELECT * FROM orders WHERE order_no = ? FOR UPDATE", [orderNo]);
     if (!orderRow) return null;
@@ -545,6 +644,15 @@ export async function markOrderPaid(orderNo: string, providerTradeNo?: string): 
       orderRow.id,
     ]);
     await addPoints(orderRow.user_id, orderRow.points, "purchase", orderRow.order_no, t);
+    if (firstBonus > 0) {
+      const prior = await t.queryOne<{ id: number }>(
+        "SELECT id FROM orders WHERE user_id = ? AND status = 'paid' AND order_no != ? LIMIT 1",
+        [orderRow.user_id, orderNo]
+      );
+      if (!prior) {
+        await addPoints(orderRow.user_id, firstBonus, "first_purchase_bonus", orderRow.order_no, t);
+      }
+    }
     return toOrder({
       ...orderRow,
       status: "paid",
@@ -554,7 +662,95 @@ export async function markOrderPaid(orderNo: string, providerTradeNo?: string): 
   });
 }
 
+// ---------------- 反馈 / 建议 ----------------
+
+/** 用户提交反馈（bug 反馈或功能建议） */
+export async function createFeedback(input: {
+  userId: number;
+  type: FeedbackType;
+  tool?: string;
+  content: string;
+  contact?: string;
+}): Promise<Feedback> {
+  const now = Date.now();
+  const res = await execute(
+    "INSERT INTO feedbacks (user_id, type, tool, content, contact, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)",
+    [input.userId, input.type, input.tool ?? null, input.content, input.contact ?? null, now, now]
+  );
+  const row = await queryOne<FeedbackRow>("SELECT * FROM feedbacks WHERE id = ?", [
+    Number(res.insertId),
+  ]);
+  return toFeedback(row!);
+}
+
+/** 时间窗口内的提交数（防刷：同用户每日反馈条数上限） */
+export async function countRecentFeedbacks(userId: number, windowMs: number): Promise<number> {
+  const r = await queryOne<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM feedbacks WHERE user_id = ? AND created_at > ?",
+    [userId, Date.now() - windowMs]
+  );
+  return Number(r?.c ?? 0);
+}
+
+export async function listFeedbacksByUser(userId: number, limit = 30): Promise<Feedback[]> {
+  const rows = await query<FeedbackRow>(
+    "SELECT * FROM feedbacks WHERE user_id = ? ORDER BY id DESC LIMIT ?",
+    [userId, limit]
+  );
+  return rows.map(toFeedback);
+}
+
+export async function listFeedbacks(limit = 200): Promise<FeedbackWithUser[]> {
+  const rows = await query<FeedbackRow & { username: string }>(
+    "SELECT f.*, u.username FROM feedbacks f JOIN users u ON f.user_id = u.id ORDER BY f.id DESC LIMIT ?",
+    [limit]
+  );
+  return rows.map((r) => ({ ...toFeedback(r), username: r.username }));
+}
+
+export async function getFeedback(id: number): Promise<Feedback | null> {
+  const r = await queryOne<FeedbackRow>("SELECT * FROM feedbacks WHERE id = ?", [id]);
+  return r ? toFeedback(r) : null;
+}
+
+/** 管理员处理反馈：改状态，回复可选（仅在有内容时写入） */
+export async function replyFeedback(id: number, reply: string, status?: FeedbackStatus): Promise<void> {
+  const sets = ["status = ?", "updated_at = ?"];
+  const params: unknown[] = [status ?? "processing", Date.now()];
+  if (reply) {
+    sets.unshift("reply = ?");
+    params.unshift(reply);
+  }
+  await query(`UPDATE feedbacks SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
+}
+
+/**
+ * 反馈补偿点数：整条反馈只补偿一次（幂等），点数走流水 reason='compensation'，ref=feedback:{id}。
+ * 返回补偿后的用户余额；反馈不存在或已补偿过返回 null。
+ */
+export async function compensateFeedback(id: number, points: number): Promise<number | null> {
+  return withTx(async (t) => {
+    const row = await t.queryOne<FeedbackRow>("SELECT * FROM feedbacks WHERE id = ? FOR UPDATE", [id]);
+    if (!row) return null;
+    if (row.compensation_points > 0) return null;
+    const now = Date.now();
+    await t.query(
+      "UPDATE feedbacks SET compensation_points = ?, compensated_at = ?, updated_at = ? WHERE id = ?",
+      [points, now, now, id]
+    );
+    return addPoints(row.user_id, points, "compensation", `feedback:${id}`, t);
+  });
+}
+
 // ---------------- 统计 ----------------
+
+export type ChannelStat = {
+  channel: string;
+  users: number;
+  cardsRedeemed: number;
+  paidOrders: number;
+  revenueCents: number;
+};
 
 export type Stats = {
   users: number;
@@ -570,8 +766,41 @@ export type Stats = {
   jobsFailed: number;
   jobsProcessing: number;
   pointsSpent: number;
+  feedbacksTotal: number;
+  feedbacksOpen: number;
   byTool: Record<string, { total: number; done: number; failed: number }>;
+  channels: ChannelStat[];
 };
+
+/** 渠道引流效果：按注册来源（闲鱼商品缩写等）聚合注册数 / 已兑换卡密数 / 已付订单与收入 */
+export async function channelStats(): Promise<ChannelStat[]> {
+  const userRows = await query<{ channel: string; c: number }>(
+    "SELECT channel, COUNT(*) AS c FROM users WHERE channel IS NOT NULL AND channel != '' GROUP BY channel"
+  );
+  const cardRows = await query<{ channel: string; c: number }>(
+    "SELECT channel, COUNT(*) AS c FROM cards WHERE channel IS NOT NULL AND channel != '' AND status = 'used' GROUP BY channel"
+  );
+  const orderRows = await query<{ channel: string; c: number; rev: number }>(
+    "SELECT u.channel AS channel, COUNT(*) AS c, COALESCE(SUM(o.amount_cents), 0) AS rev FROM orders o JOIN users u ON o.user_id = u.id WHERE o.status = 'paid' AND u.channel IS NOT NULL AND u.channel != '' GROUP BY u.channel"
+  );
+  const map = new Map<string, ChannelStat>();
+  const entry = (channel: string): ChannelStat => {
+    let e = map.get(channel);
+    if (!e) {
+      e = { channel, users: 0, cardsRedeemed: 0, paidOrders: 0, revenueCents: 0 };
+      map.set(channel, e);
+    }
+    return e;
+  };
+  for (const r of userRows) entry(r.channel).users = Number(r.c);
+  for (const r of cardRows) entry(r.channel).cardsRedeemed = Number(r.c);
+  for (const r of orderRows) {
+    const e = entry(r.channel);
+    e.paidOrders = Number(r.c);
+    e.revenueCents = Number(r.rev);
+  }
+  return [...map.values()].sort((a, b) => b.users - a.users || b.cardsRedeemed - a.cardsRedeemed);
+}
 
 export async function statsOverview(): Promise<Stats> {
   const [userAgg] = await query<{ c: number; p: number }>(
@@ -592,6 +821,9 @@ export async function statsOverview(): Promise<Stats> {
   }>(
     "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done, COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed, COALESCE(SUM(CASE WHEN status IN ('queued','processing') THEN 1 ELSE 0 END), 0) AS processing, COALESCE(SUM(CASE WHEN status = 'done' THEN cost ELSE 0 END), 0) AS spent FROM jobs"
   );
+  const [fbAgg] = await query<{ total: number; open: number }>(
+    "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open FROM feedbacks"
+  );
   const toolRows = await query<{ tool: string; total: number; done: number; failed: number }>(
     "SELECT tool, COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done, COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed FROM jobs GROUP BY tool"
   );
@@ -611,8 +843,182 @@ export async function statsOverview(): Promise<Stats> {
     jobsFailed: Number(jobAgg?.failed ?? 0),
     jobsProcessing: Number(jobAgg?.processing ?? 0),
     pointsSpent: Number(jobAgg?.spent ?? 0),
+    feedbacksTotal: Number(fbAgg?.total ?? 0),
+    feedbacksOpen: Number(fbAgg?.open ?? 0),
     byTool,
+    channels: await channelStats(),
   };
+}
+
+// ---------------- 短信验证码 ----------------
+
+export const SMS_CODE_TTL_MS = SMS_CODE_TTL_MINUTES * 60 * 1000;
+export const SMS_RESEND_INTERVAL_MS = 60 * 1000;
+export const SMS_DAILY_LIMIT_PER_PHONE = 10;
+export const SMS_DAILY_LIMIT_PER_IP = 30;
+export const SMS_MAX_VERIFY_ATTEMPTS = 5;
+
+/** 发送前的限流检查：同手机号 60s 一条、每日 10 条；同 IP 每日 30 条 */
+export async function checkSmsSendAllowed(
+  phone: string,
+  ip: string
+): Promise<{ ok: true } | { ok: false; error: string; retryAfter?: number }> {
+  const now = Date.now();
+  const last = await queryOne<{ used_at: number | null; created_at: number }>(
+    "SELECT used_at, created_at FROM sms_codes WHERE phone = ? ORDER BY id DESC LIMIT 1",
+    [phone]
+  );
+  if (last && last.used_at === null && now - last.created_at < SMS_RESEND_INTERVAL_MS) {
+    return {
+      ok: false,
+      error: "发送太频繁，请稍后再试",
+      retryAfter: Math.ceil((SMS_RESEND_INTERVAL_MS - (now - last.created_at)) / 1000),
+    };
+  }
+  const [phoneAgg] = await query<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM sms_codes WHERE phone = ? AND created_at > ?",
+    [phone, now - 24 * 3600 * 1000]
+  );
+  if (Number(phoneAgg?.c ?? 0) >= SMS_DAILY_LIMIT_PER_PHONE) {
+    return { ok: false, error: "该手机号今日验证码发送次数已达上限" };
+  }
+  if (ip) {
+    const [ipAgg] = await query<{ c: number }>(
+      "SELECT COUNT(*) AS c FROM sms_codes WHERE ip = ? AND created_at > ?",
+      [ip, now - 24 * 3600 * 1000]
+    );
+    if (Number(ipAgg?.c ?? 0) >= SMS_DAILY_LIMIT_PER_IP) {
+      return { ok: false, error: "操作过于频繁，请明日再试" };
+    }
+  }
+  return { ok: true };
+}
+
+/** 保存新验证码（同一手机号只保留最新一条，旧的直接作废） */
+export async function saveSmsCode(phone: string, code: string, ip: string): Promise<void> {
+  const now = Date.now();
+  await withTx(async (t) => {
+    await t.query("DELETE FROM sms_codes WHERE phone = ?", [phone]);
+    await t.query(
+      "INSERT INTO sms_codes (phone, code, ip, attempts, used_at, expires_at, created_at) VALUES (?, ?, ?, 0, NULL, ?, ?)",
+      [phone, code, ip || null, now + SMS_CODE_TTL_MS, now]
+    );
+  });
+}
+
+/** 校验验证码：ok = 通过；wrong = 错误/过期；locked = 错误次数过多已作废 */
+export async function verifySmsCode(phone: string, code: string): Promise<"ok" | "wrong" | "locked"> {
+  const now = Date.now();
+  const row = await queryOne<{ id: number; attempts: number }>(
+    "SELECT id, attempts FROM sms_codes WHERE phone = ? AND code = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1",
+    [phone, code, now]
+  );
+  if (!row) return "wrong";
+  if (Number(row.attempts) >= SMS_MAX_VERIFY_ATTEMPTS) return "locked";
+  const res = await execute(
+    "UPDATE sms_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?",
+    [now, row.id, now]
+  );
+  return Number(res.affectedRows) === 1 ? "ok" : "wrong";
+}
+
+/** 记录一次验证失败（防暴力试码） */
+export async function recordSmsVerifyFail(phone: string, code: string): Promise<void> {
+  await query(
+    "UPDATE sms_codes SET attempts = attempts + 1 WHERE phone = ? AND code = ? AND used_at IS NULL AND expires_at > ?",
+    [phone, code, Date.now()]
+  );
+}
+
+/** 清理过期/已用验证码（cleanup 定时任务调用） */
+export async function purgeSmsCodes(olderThanMs: number): Promise<number> {
+  const res = await execute("DELETE FROM sms_codes WHERE created_at < ?", [Date.now() - olderThanMs]);
+  return Number(res.affectedRows);
+}
+
+// ---------------- 邮箱验证码 ----------------
+
+export const EMAIL_RESEND_INTERVAL_MS = 60 * 1000;
+export const EMAIL_DAILY_LIMIT_PER_EMAIL = 10;
+export const EMAIL_DAILY_LIMIT_PER_IP = 30;
+export const EMAIL_MAX_VERIFY_ATTEMPTS = 5;
+
+/** 发送前的限流检查：同邮箱 60s 一条、每日 10 条；同 IP 每日 30 条 */
+export async function checkEmailSendAllowed(
+  email: string,
+  ip: string
+): Promise<{ ok: true } | { ok: false; error: string; retryAfter?: number }> {
+  const now = Date.now();
+  const last = await queryOne<{ used_at: number | null; created_at: number }>(
+    "SELECT used_at, created_at FROM email_codes WHERE email = ? ORDER BY id DESC LIMIT 1",
+    [email]
+  );
+  if (last && last.used_at === null && now - last.created_at < EMAIL_RESEND_INTERVAL_MS) {
+    return {
+      ok: false,
+      error: "发送太频繁，请稍后再试",
+      retryAfter: Math.ceil((EMAIL_RESEND_INTERVAL_MS - (now - last.created_at)) / 1000),
+    };
+  }
+  const [emailAgg] = await query<{ c: number }>(
+    "SELECT COUNT(*) AS c FROM email_codes WHERE email = ? AND created_at > ?",
+    [email, now - 24 * 3600 * 1000]
+  );
+  if (Number(emailAgg?.c ?? 0) >= EMAIL_DAILY_LIMIT_PER_EMAIL) {
+    return { ok: false, error: "该邮箱今日验证码发送次数已达上限" };
+  }
+  if (ip) {
+    const [ipAgg] = await query<{ c: number }>(
+      "SELECT COUNT(*) AS c FROM email_codes WHERE ip = ? AND created_at > ?",
+      [ip, now - 24 * 3600 * 1000]
+    );
+    if (Number(ipAgg?.c ?? 0) >= EMAIL_DAILY_LIMIT_PER_IP) {
+      return { ok: false, error: "操作过于频繁，请明日再试" };
+    }
+  }
+  return { ok: true };
+}
+
+/** 保存新验证码（同一邮箱只保留最新一条，旧的直接作废） */
+export async function saveEmailCode(email: string, code: string, ip: string): Promise<void> {
+  const now = Date.now();
+  await withTx(async (t) => {
+    await t.query("DELETE FROM email_codes WHERE email = ?", [email]);
+    await t.query(
+      "INSERT INTO email_codes (email, code, ip, attempts, used_at, expires_at, created_at) VALUES (?, ?, ?, 0, NULL, ?, ?)",
+      [email, code, ip || null, now + EMAIL_CODE_TTL_MINUTES * 60 * 1000, now]
+    );
+  });
+}
+
+/** 校验验证码：ok = 通过；wrong = 错误/过期；locked = 错误次数过多已作废 */
+export async function verifyEmailCode(email: string, code: string): Promise<"ok" | "wrong" | "locked"> {
+  const now = Date.now();
+  const row = await queryOne<{ id: number; attempts: number }>(
+    "SELECT id, attempts FROM email_codes WHERE email = ? AND code = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1",
+    [email, code, now]
+  );
+  if (!row) return "wrong";
+  if (Number(row.attempts) >= EMAIL_MAX_VERIFY_ATTEMPTS) return "locked";
+  const res = await execute(
+    "UPDATE email_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?",
+    [now, row.id, now]
+  );
+  return Number(res.affectedRows) === 1 ? "ok" : "wrong";
+}
+
+/** 记录一次验证失败（防暴力试码） */
+export async function recordEmailVerifyFail(email: string, code: string): Promise<void> {
+  await query(
+    "UPDATE email_codes SET attempts = attempts + 1 WHERE email = ? AND code = ? AND used_at IS NULL AND expires_at > ?",
+    [email, code, Date.now()]
+  );
+}
+
+/** 清理过期/已用邮箱验证码（cleanup 定时任务调用） */
+export async function purgeEmailCodes(olderThanMs: number): Promise<number> {
+  const res = await execute("DELETE FROM email_codes WHERE created_at < ?", [Date.now() - olderThanMs]);
+  return Number(res.affectedRows);
 }
 
 // ---------------- 设置 ----------------
@@ -629,22 +1035,50 @@ export async function setSetting(key: string, value: string): Promise<void> {
   );
 }
 
+function readIntSetting(v: string | null, fallback: number): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+}
+
+/** 首次启动时从环境变量初始化设置项（之后以后台「站点设置」为准） */
+async function ensureIntSetting(key: string, envName: string, fallback: number): Promise<void> {
+  if (await getSetting(key) !== null) return;
+  const envVal = Number(process.env[envName]);
+  await setSetting(key, String(Number.isFinite(envVal) && envVal >= 0 ? Math.floor(envVal) : fallback));
+}
+
+export async function getSignupBonusPoints(): Promise<number> {
+  return readIntSetting(await getSetting("signup_bonus_points"), 2);
+}
+
+/** 首次任务成功奖励点数（0 = 关闭） */
+export async function getTaskBonusPoints(): Promise<number> {
+  return readIntSetting(await getSetting("task_bonus_points"), 3);
+}
+
+/** 网站在线购买首充加送点数（0 = 关闭） */
+export async function getFirstRechargeBonusPoints(): Promise<number> {
+  return readIntSetting(await getSetting("first_recharge_bonus_points"), 0);
+}
+
+/** 闲鱼搜索词：站内「点数不足 / 兑换成功」处引导买家回闲鱼搜索复购（空 = 不显示引导） */
+export async function getXianyuKeyword(): Promise<string> {
+  return (await getSetting("xianyu_keyword"))?.trim() ?? "";
+}
+
 // ---------------- 初始化 ----------------
 
 export async function initStore(): Promise<void> {
   await initSchema();
   await ensureAdminUser();
-  // 新用户注册赠送点数：首次启动时从环境变量初始化（默认 5，与最低档体验卡面值一致）
-  const existing = await getSetting("signup_bonus_points");
-  if (existing === null) {
-    const envVal = Number(process.env.SIGNUP_BONUS_POINTS);
-    const bonus = Number.isFinite(envVal) && envVal >= 0 ? Math.floor(envVal) : 5;
-    await setSetting("signup_bonus_points", String(bonus));
+  // 注册直送点数：默认 2（够尝鲜但用不完，配合首任务奖励形成复购节奏）
+  await ensureIntSetting("signup_bonus_points", "SIGNUP_BONUS_POINTS", 2);
+  // 首次任务成功奖励：默认 3（注册送 2 + 首单送 3 = 5，把赠送变成参与度钩子）
+  await ensureIntSetting("task_bonus_points", "TASK_BONUS_POINTS", 3);
+  // 在线购买首充加送：默认 0（关闭）
+  await ensureIntSetting("first_recharge_bonus_points", "FIRST_RECHARGE_BONUS_POINTS", 0);
+  // 闲鱼搜索词：默认取 XIANYU_KEYWORD 环境变量，为空则站内不显示「回闲鱼复购」引导
+  if (await getSetting("xianyu_keyword") === null) {
+    await setSetting("xianyu_keyword", (process.env.XIANYU_KEYWORD ?? "").trim().slice(0, 32));
   }
-}
-
-export async function getSignupBonusPoints(): Promise<number> {
-  const v = await getSetting("signup_bonus_points");
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 5;
 }

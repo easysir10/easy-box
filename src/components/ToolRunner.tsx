@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
+import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 
 type JobState = {
@@ -253,13 +254,16 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
         <div className="flex flex-col gap-3 rounded-xl border border-red-200/80 bg-red-50/70 px-5 py-3.5 text-[14px] text-red-700 sm:flex-row sm:items-center sm:justify-between">
           <span>
             当前剩余 <b className="tabular-nums">{user.points}</b> 点，本工具每次需消耗{" "}
-            <b className="tabular-nums">{tool.cost}</b> 点。可以在充值页在线购买，或兑换闲鱼购买的卡密。
+            <b className="tabular-nums">{tool.cost}</b> 点。
+            {ONLINE_PURCHASE_ENABLED
+              ? "可以在充值页在线购买，或兑换闲鱼购买的卡密。"
+              : "请回闲鱼购买卡密，到充值页输入卡密兑换点数。"}
           </span>
           <Link
             href="/recharge"
             className="inline-flex h-8.5 shrink-0 items-center self-start rounded-lg bg-red-500 px-4 text-[13px] font-medium text-white transition hover:bg-red-600 sm:self-auto"
           >
-            去充值
+            {ONLINE_PURCHASE_ENABLED ? "去充值" : "去兑换卡密"}
           </Link>
         </div>
       )}
@@ -632,6 +636,21 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                   <p className="mt-1 text-[13px] text-red-600">
                     {job.error || "未知错误"}。本次消耗的 {tool.cost} 点已自动退回。
                   </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px]">
+                    <Link
+                      href={`/feedback?type=bug&tool=${tool.id}`}
+                      className="inline-flex h-8.5 items-center rounded-lg bg-red-500 px-4 font-medium text-white transition hover:bg-red-600"
+                    >
+                      反馈问题 · 核实后补偿点数
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={resetAll}
+                      className="rounded-lg px-2 py-1.5 font-medium text-red-600/80 underline-offset-2 transition hover:underline"
+                    >
+                      重新处理
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

@@ -11,6 +11,7 @@ export async function GET() {
       username: u.username,
       points: u.points,
       status: u.status,
+      channel: u.channel,
       createdAt: u.createdAt,
     })),
   });

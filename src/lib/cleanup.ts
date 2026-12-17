@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { listFinishedJobs, updateJob } from "./store";
+import { listFinishedJobs, purgeEmailCodes, purgeSmsCodes, updateJob } from "./store";
 import { jobOutputDir, jobUploadDir, OUTPUT_DIR, UPLOAD_DIR } from "./files";
 
 const RETAIN_MS = 24 * 3600 * 1000;
@@ -23,6 +23,8 @@ export function startCleanup() {
 
 async function sweepOnce() {
   const now = Date.now();
+  await purgeSmsCodes(24 * 3600 * 1000);
+  await purgeEmailCodes(24 * 3600 * 1000);
   for (const job of await listFinishedJobs(now - RETAIN_MS, 500)) {
     const finished = job.finishedAt ?? job.createdAt;
     if ((job.status === "done" || job.status === "failed") && now - finished > RETAIN_MS) {

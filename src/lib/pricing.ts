@@ -386,6 +386,12 @@ export function getTool(id: string): ToolDef | null {
 }
 
 /**
+ * 网站在线购买开关：当前仅支持闲鱼卡密兑换，设为 true 即恢复套餐购买入口
+ * （同时需将 PAY_PROVIDER 配置为可用支付渠道）。
+ */
+export const ONLINE_PURCHASE_ENABLED = false;
+
+/**
  * 点数套餐：网站在线购买与闲鱼卡密共用同一套面值体系。
  * priceCents 为人民币分；调价只改这里，收银台与闲鱼卡密生成预设同步生效。
  */

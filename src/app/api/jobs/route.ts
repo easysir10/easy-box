@@ -3,7 +3,7 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { getTool } from "@/lib/pricing";
-import { createJob, spendPoints, updateJob } from "@/lib/store";
+import { createJob, getXianyuKeyword, spendPoints, updateJob } from "@/lib/store";
 import { jobUploadDir, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
 
@@ -42,8 +42,10 @@ export async function POST(req: Request) {
   // 原子扣点：余额不足或并发扣减时返回 null
   const balance = await spendPoints(user.id, tool.cost, "spend");
   if (balance === null) {
+    const keyword = await getXianyuKeyword();
+    const tail = keyword ? `；点数用完也可回闲鱼搜索「${keyword}」拍卡密` : "";
     return NextResponse.json(
-      { error: `点数不足（本工具每次扣 ${tool.cost} 点，请充值或兑换卡密）` },
+      { error: `点数不足（本工具每次扣 ${tool.cost} 点，请充值或兑换卡密${tail}）` },
       { status: 400 }
     );
   }

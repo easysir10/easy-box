@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { formatPrice, POINTS_PACKAGES } from "@/lib/pricing";
+import { formatPrice, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES } from "@/lib/pricing";
 
 type UserInfo = { id: number; username: string; points: number };
 
@@ -19,7 +19,15 @@ function fmtTime(ts: number): string {
   return new Date(ts).toLocaleString("zh-CN", { hour12: false });
 }
 
-export default function RechargeClient({ signupBonus }: { signupBonus: number }) {
+export default function RechargeClient({
+  signupBonus,
+  firstRechargeBonus,
+  xianyuKeyword,
+}: {
+  signupBonus: number;
+  firstRechargeBonus: number;
+  xianyuKeyword: string;
+}) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [key, setKey] = useState("");
@@ -111,7 +119,7 @@ export default function RechargeClient({ signupBonus }: { signupBonus: number })
       <div className="rounded-2xl border border-slate-200/80 bg-white px-7 py-14 text-center">
         <p className="text-[15px] font-medium text-slate-700">登录后即可充值或兑换卡密</p>
         <p className="mt-1.5 text-[13.5px] text-slate-400">
-          还没有账号？注册即送 <b className="tabular-nums text-sky-600">{signupBonus}</b> 点
+          邮箱验证码登录，首次自动注册送 <b className="tabular-nums text-sky-600">{signupBonus}</b> 点
         </p>
         <button
           type="button"
@@ -140,10 +148,18 @@ export default function RechargeClient({ signupBonus }: { signupBonus: number })
       </div>
 
       {/* 套餐购买 */}
+      {ONLINE_PURCHASE_ENABLED && (
       <section className="space-y-4">
         <div className="flex items-baseline justify-between">
           <h2 className="text-[17px] font-semibold text-slate-900">在线购买</h2>
-          <span className="text-[12.5px] text-slate-400">支付成功后点数自动到账</span>
+          <span className="text-[12.5px] text-slate-400">
+            {firstRechargeBonus > 0 ? (
+              <span className="mr-3 rounded-md bg-emerald-50 px-2 py-0.5 text-[12px] font-medium text-emerald-700">
+                首次充值加送 {firstRechargeBonus} 点
+              </span>
+            ) : null}
+            支付成功后点数自动到账
+          </span>
         </div>
         {buyErr && (
           <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-[13.5px] text-red-600">
@@ -186,11 +202,20 @@ export default function RechargeClient({ signupBonus }: { signupBonus: number })
           ))}
         </div>
       </section>
+      )}
 
       {/* 卡密兑换 */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6">
         <h2 className="text-[17px] font-semibold text-slate-900">卡密兑换</h2>
-        <p className="mt-1 text-[13px] text-slate-400">闲鱼购买的卡密在此兑换，整卡剩余点数一次性转入账户</p>
+        <p className="mt-1 text-[13px] text-slate-400">
+          闲鱼购买的卡密在此兑换，整卡剩余点数一次性转入账户
+          {xianyuKeyword && (
+            <>
+              ；点数用完可回闲鱼搜索「<b className="text-slate-600">{xianyuKeyword}</b>
+              」再次购买，秒发货
+            </>
+          )}
+        </p>
         <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
           <input
             value={key}
@@ -212,20 +237,28 @@ export default function RechargeClient({ signupBonus }: { signupBonus: number })
           </button>
         </div>
         {redeemMsg && (
-          <p
-            role="alert"
-            className={`mt-3 rounded-xl px-4 py-2.5 text-[13.5px] ${
-              redeemMsg.ok
-                ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
-                : "border border-red-200 bg-red-50 text-red-600"
-            }`}
-          >
-            {redeemMsg.text}
-          </p>
+          <>
+            <p
+              role="alert"
+              className={`mt-3 rounded-xl px-4 py-2.5 text-[13.5px] ${
+                redeemMsg.ok
+                  ? "border border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border border-red-200 bg-red-50 text-red-600"
+              }`}
+            >
+              {redeemMsg.text}
+            </p>
+            {redeemMsg.ok && xianyuKeyword && (
+              <p className="mt-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-[13px] text-sky-700">
+                点数用完了？回闲鱼搜索「<b>{xianyuKeyword}</b>」拍标准卡更划算（约 ¥0.5/点）
+              </p>
+            )}
+          </>
         )}
       </section>
 
       {/* 最近订单 */}
+      {ONLINE_PURCHASE_ENABLED && (
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6">
         <h2 className="text-[17px] font-semibold text-slate-900">最近订单</h2>
         {orders.length === 0 ? (
@@ -260,6 +293,7 @@ export default function RechargeClient({ signupBonus }: { signupBonus: number })
           </ul>
         )}
       </section>
+      )}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import "./globals.css";
 import { SITE } from "@/lib/site";
 import BrandLogo from "@/components/BrandLogo";
 import UserStatus from "@/components/UserStatus";
+import FeedbackFab from "@/components/FeedbackFab";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -44,6 +45,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           {children}
         </main>
 
+        <FeedbackFab />
         <footer className="mt-16 border-t border-slate-200/70 bg-white">
           <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-7 text-[13px] text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
@@ -52,13 +54,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <span>注册即送免费点数</span>
             </div>
             <div className="flex items-center gap-5">
-              <span>© {new Date().getFullYear()} {SITE.name}</span>
               <Link
-                href="/admin"
+                href="/feedback"
                 className="transition-colors hover:text-sky-600"
               >
-                管理后台
+                反馈与建议
               </Link>
+              <span>© {new Date().getFullYear()} {SITE.name}</span>
             </div>
           </div>
         </footer>

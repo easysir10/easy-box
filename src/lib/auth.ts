@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { findUserById, type User } from "./store";
-import { adminPassword } from "./password";
+import { adminPassword, hasPasswordHash } from "./password";
 
 export const USER_COOKIE = "tb_session";
 
@@ -62,8 +62,33 @@ export async function isAdmin(): Promise<boolean> {
 }
 
 export function publicUser(user: User) {
-  return { id: user.id, username: user.username, points: user.points, role: user.role };
+  return {
+    id: user.id,
+    username: maskIdentity(user.username),
+    points: user.points,
+    role: user.role,
+    hasPassword: hasPasswordHash(user.passwordHash),
+  };
+}
+
+/** 邮箱/手机号即账号：对外展示脱敏（a***@qq.com、138****1234），管理员后台列表仍可见完整值 */
+function maskIdentity(username: string): string {
+  if (/^1\d{10}$/.test(username)) {
+    return username.replace(/^(\d{3})\d{4}(\d{4})$/, "$1****$2");
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(username)) {
+    const at = username.indexOf("@");
+    return `${username.slice(0, 1)}***${username.slice(at)}`;
+  }
+  return username;
+}
+
+/** 客户端真实 IP：反代场景取 X-Forwarded-For 首段 */
+export function clientIp(req: Request): string {
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]!.trim().slice(0, 64);
+  return (req.headers.get("x-real-ip") ?? "").trim().slice(0, 64);
 }
 
 // 密码哈希与管理员初始凭据配置，见 ./password
-export { hashPassword, verifyPassword, adminPassword, adminUsername } from "./password";
+export { hashPassword, verifyPassword, adminPassword, adminUsername, NO_PASSWORD_SENTINEL, hasPasswordHash } from "./password";

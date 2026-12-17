@@ -2,17 +2,30 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 
-type UserInfo = { id: number; username: string; points: number; role?: "user" | "admin" };
+type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean };
 
 export default function UserStatus() {
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [signupBonus, setSignupBonus] = useState(5);
+  const [signupBonus, setSignupBonus] = useState(2);
+  const [taskBonus, setTaskBonus] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mode, setMode] = useState<"code" | "password">("code");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailCooldown, setEmailCooldown] = useState(0);
+  const [emailHint, setEmailHint] = useState("");
+  const [oldPwd, setOldPwd] = useState("");
+  const [newPwd, setNewPwd] = useState("");
+  const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdMsg, setPwdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwdBusy, setPwdBusy] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -21,9 +34,10 @@ export default function UserStatus() {
   const refresh = useCallback(async () => {
     try {
       const r = await fetch("/api/auth/me");
-      const d = (await r.json()) as { user: UserInfo | null; signupBonus?: number };
+      const d = (await r.json()) as { user: UserInfo | null; signupBonus?: number; taskBonus?: number };
       setUser(d.user);
       if (typeof d.signupBonus === "number") setSignupBonus(d.signupBonus);
+      if (typeof d.taskBonus === "number") setTaskBonus(d.taskBonus);
     } catch {
       // 忽略网络错误
     }
@@ -34,7 +48,7 @@ export default function UserStatus() {
     refresh();
     const h = () => refresh();
     const openLogin = () => {
-      setMode("login");
+      setMode("code");
       setPanelOpen(true);
     };
     window.addEventListener("tb:refresh", h);
@@ -43,6 +57,7 @@ export default function UserStatus() {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setPanelOpen(false);
         setMenuOpen(false);
+        setSettingsOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -53,29 +68,136 @@ export default function UserStatus() {
     };
   }, [refresh]);
 
-  async function submit() {
+  useEffect(() => {
+    if (emailCooldown <= 0) return;
+    const t = setTimeout(() => setEmailCooldown((s) => s - 1), 1000);
+    return () => clearTimeout(t);
+  }, [emailCooldown]);
+
+  async function sendCode() {
+    if (emailSending || emailCooldown > 0) return;
+    const e = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) {
+      setEmailHint("请先输入正确的邮箱地址");
+      return;
+    }
+    setEmailSending(true);
+    setEmailHint("");
+    try {
+      const r = await fetch("/api/auth/email/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: e }),
+      });
+      const d = (await r.json()) as { ok?: boolean; devCode?: string; retryAfter?: number; error?: string };
+      if (!r.ok || !d.ok) {
+        setEmailHint(d.error || "发送失败，请稍后再试");
+        if (typeof d.retryAfter === "number") setEmailCooldown(d.retryAfter);
+        return;
+      }
+      setEmailCooldown(d.retryAfter ?? 60);
+      if (d.devCode) {
+        setEmailHint(`测试渠道：验证码 ${d.devCode}`);
+        setEmailCode(d.devCode);
+      } else {
+        setEmailHint("验证码已发送，请到邮箱查收（注意垃圾邮件文件夹），5 分钟内有效");
+      }
+    } catch {
+      setEmailHint("网络异常，请重试");
+    } finally {
+      setEmailSending(false);
+    }
+  }
+
+  async function submitCodeLogin() {
     if (busy) return;
     setBusy(true);
     setErr("");
     try {
-      const r = await fetch(`/api/auth/${mode}`, {
+      const r = await fetch("/api/auth/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          code: emailCode.trim(),
+          ref: new URLSearchParams(window.location.search).get("ref") ?? undefined,
+        }),
+      });
+      const d = (await r.json()) as { user?: UserInfo; created?: boolean; error?: string };
+      if (!r.ok || !d.user) {
+        setErr(d.error || "登录失败");
+        return;
+      }
+      setUser(d.user);
+      setEmailCode("");
+      setEmail("");
+      setPanelOpen(false);
+      window.dispatchEvent(new Event("tb:refresh"));
+    } catch {
+      setErr("网络异常，请重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitPasswordLogin() {
+    if (busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username: username.trim(), password }),
       });
       const d = (await r.json()) as { user?: UserInfo; error?: string };
       if (!r.ok || !d.user) {
-        setErr(d.error || "操作失败");
-      } else {
-        setUser(d.user);
-        setPassword("");
-        setPanelOpen(false);
-        window.dispatchEvent(new Event("tb:refresh"));
+        setErr(d.error || "登录失败");
+        return;
       }
+      setUser(d.user);
+      setPassword("");
+      setPanelOpen(false);
+      window.dispatchEvent(new Event("tb:refresh"));
     } catch {
       setErr("网络异常，请重试");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function savePassword() {
+    if (pwdBusy) return;
+    if (newPwd.length < 6 || newPwd.length > 64) {
+      setPwdMsg({ ok: false, text: "密码长度需在 6~64 位之间" });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg({ ok: false, text: "两次输入的密码不一致" });
+      return;
+    }
+    setPwdBusy(true);
+    setPwdMsg(null);
+    try {
+      const r = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ oldPassword: oldPwd, password: newPwd }),
+      });
+      const d = (await r.json()) as { ok?: boolean; error?: string };
+      if (!r.ok || !d.ok) {
+        setPwdMsg({ ok: false, text: d.error || "保存失败" });
+        return;
+      }
+      setPwdMsg({ ok: true, text: "密码已保存，下次可用账号密码登录" });
+      setOldPwd("");
+      setNewPwd("");
+      setConfirmPwd("");
+      window.dispatchEvent(new Event("tb:refresh"));
+    } catch {
+      setPwdMsg({ ok: false, text: "网络异常，请重试" });
+    } finally {
+      setPwdBusy(false);
     }
   }
 
@@ -102,12 +224,12 @@ export default function UserStatus() {
         >
           登录 / 注册
         </button>
-        <span className="hidden text-[12.5px] text-slate-400 lg:inline">注册送 {signupBonus} 点</span>
+        <span className="hidden text-[12.5px] text-slate-400 lg:inline">邮箱验证码登录送 {signupBonus} 点</span>
 
         {panelOpen && (
           <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
             <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
-              {(["login", "register"] as const).map((m) => (
+              {(["code", "password"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -119,50 +241,114 @@ export default function UserStatus() {
                     mode === m ? "bg-white text-sky-700 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
-                  {m === "login" ? "登录" : "注册"}
+                  {m === "code" ? "验证码登录" : "密码登录"}
                 </button>
               ))}
             </div>
-            {mode === "register" && (
-              <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-[12.5px] text-sky-700">
-                新用户注册即送 <b className="tabular-nums">{signupBonus}</b> 点，可直接体验工具
-              </p>
+
+            {mode === "code" ? (
+              <>
+                <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-[12.5px] text-sky-700">
+                  未注册的邮箱验证通过后自动创建账号，立即送 <b className="tabular-nums">{signupBonus}</b> 点
+                  {taskBonus > 0 && (
+                    <>
+                      ，首次处理成功再送 <b className="tabular-nums">{taskBonus}</b> 点
+                    </>
+                  )}
+                </p>
+                <label className="block text-[13px]">
+                  <span className="mb-1.5 block text-slate-500">邮箱地址</span>
+                  <input
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (err) setErr("");
+                    }}
+                    type="email"
+                    autoComplete="email"
+                    placeholder="如 you@qq.com"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                  />
+                </label>
+                <label className="mt-3 block text-[13px]">
+                  <span className="mb-1.5 block text-slate-500">验证码</span>
+                  <div className="flex gap-2">
+                    <input
+                      value={emailCode}
+                      onChange={(e) => {
+                        setEmailCode(e.target.value.replace(/\D/g, "").slice(0, 6));
+                        if (err) setErr("");
+                      }}
+                      inputMode="numeric"
+                      onKeyDown={(e) => e.key === "Enter" && submitCodeLogin()}
+                      autoComplete="one-time-code"
+                      placeholder="6 位验证码"
+                      className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                    />
+                    <button
+                      type="button"
+                      onClick={sendCode}
+                      disabled={emailSending || emailCooldown > 0}
+                      className="h-10 shrink-0 rounded-xl border border-sky-200 bg-sky-50 px-3 text-[13px] font-medium text-sky-700 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {emailCooldown > 0 ? `${emailCooldown}s` : emailSending ? "发送中…" : "获取验证码"}
+                    </button>
+                  </div>
+                </label>
+                {emailHint && <p className="mt-2 text-[12.5px] text-slate-400">{emailHint}</p>}
+                <button
+                  onClick={submitCodeLogin}
+                  disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()) || emailCode.length !== 6}
+                  className="mt-4 h-10 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {busy ? "请稍候…" : "登录 / 注册"}
+                </button>
+                <p className="mt-2.5 text-[11.5px] leading-[1.6] text-slate-400">
+                  邮箱仅用于账号身份识别与关键通知，不会用于营销或提供给第三方。
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-[12.5px] text-slate-500">
+                  已设置密码的账号可用密码登录；验证码注册的账号请在右上角菜单「账号设置」中设置密码
+                </p>
+                <label className="block text-[13px]">
+                  <span className="mb-1.5 block text-slate-500">用户名</span>
+                  <input
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (err) setErr("");
+                    }}
+                    autoComplete="username"
+                    placeholder="用户名或注册邮箱"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                  />
+                </label>
+                <label className="mt-3 block text-[13px]">
+                  <span className="mb-1.5 block text-slate-500">密码</span>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (err) setErr("");
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && submitPasswordLogin()}
+                    autoComplete="current-password"
+                    placeholder="输入密码"
+                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                  />
+                </label>
+                <button
+                  onClick={submitPasswordLogin}
+                  disabled={busy || !username.trim() || !password}
+                  className="mt-4 h-10 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {busy ? "请稍候…" : "登录"}
+                </button>
+              </>
             )}
-            <label className="block text-[13px]">
-              <span className="mb-1.5 block text-slate-500">用户名</span>
-              <input
-                value={username}
-                onChange={(e) => {
-                  setUsername(e.target.value);
-                  if (err) setErr("");
-                }}
-                autoComplete="username"
-                placeholder="2~20 位，中文/字母/数字/下划线"
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
-              />
-            </label>
-            <label className="mt-3 block text-[13px]">
-              <span className="mb-1.5 block text-slate-500">密码</span>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (err) setErr("");
-                }}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
-                placeholder={mode === "login" ? "输入密码" : "至少 6 位"}
-                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
-              />
-            </label>
-            <button
-              onClick={submit}
-              disabled={busy || !username.trim() || !password}
-              className="mt-4 h-10 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {busy ? "请稍候…" : mode === "login" ? "登录" : "注册并登录"}
-            </button>
             {err && <p className="mt-2.5 text-[13px] text-red-500">{err}</p>}
           </div>
         )}
@@ -175,7 +361,7 @@ export default function UserStatus() {
       {user.role !== "admin" && (
         <Link
           href="/recharge"
-          title="充值或兑换卡密"
+          title="兑换卡密"
           className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
         >
           <span className="h-2 w-2 rounded-full bg-sky-500" />
@@ -183,7 +369,7 @@ export default function UserStatus() {
           <span className="text-[15px] font-bold tabular-nums text-sky-700">{user.points}</span>
           <span className="text-[13px] text-sky-600/75">点</span>
           <span className="ml-0.5 rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">
-            充值
+            {ONLINE_PURCHASE_ENABLED ? "充值" : "兑换"}
           </span>
         </Link>
       )}
@@ -218,9 +404,16 @@ export default function UserStatus() {
               onClick={() => setMenuOpen(false)}
               className="block rounded-xl px-3.5 py-2.5 text-[13.5px] text-slate-700 transition hover:bg-slate-50"
             >
-              充值 / 兑换卡密
+              {ONLINE_PURCHASE_ENABLED ? "充值 / 兑换卡密" : "兑换卡密"}
             </Link>
           )}
+          <Link
+            href="/feedback"
+            onClick={() => setMenuOpen(false)}
+            className="block rounded-xl px-3.5 py-2.5 text-[13.5px] text-slate-700 transition hover:bg-slate-50"
+          >
+            反馈与建议
+          </Link>
           {user.role === "admin" && (
             <Link
               href="/admin"
@@ -231,11 +424,81 @@ export default function UserStatus() {
             </Link>
           )}
           <button
+            onClick={() => {
+              setMenuOpen(false);
+              setSettingsOpen(true);
+              setPwdMsg(null);
+            }}
+            className="block w-full rounded-xl px-3.5 py-2.5 text-left text-[13.5px] text-slate-700 transition hover:bg-slate-50"
+          >
+            账号设置
+          </button>
+          <button
             onClick={logout}
             className="block w-full rounded-xl px-3.5 py-2.5 text-left text-[13.5px] text-slate-700 transition hover:bg-slate-50"
           >
             退出登录
           </button>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
+          <p className="mb-4 text-[13px] text-slate-500">
+            当前账号 <b className="text-slate-700">{user.username}</b>
+            {!user.hasPassword && (
+              <span className="ml-1.5 rounded-md bg-sky-50 px-2 py-0.5 text-[11.5px] text-sky-700">未设置密码</span>
+            )}
+          </p>
+          {user.hasPassword && (
+            <label className="block text-[13px]">
+              <span className="mb-1.5 block text-slate-500">旧密码</span>
+              <input
+                type="password"
+                value={oldPwd}
+                onChange={(e) => setOldPwd(e.target.value)}
+                autoComplete="current-password"
+                placeholder="输入当前密码"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+              />
+            </label>
+          )}
+          <label className={`block text-[13px] ${user.hasPassword ? "mt-3" : ""}`}>
+            <span className="mb-1.5 block text-slate-500">新密码</span>
+            <input
+              type="password"
+              value={newPwd}
+              onChange={(e) => {
+                setNewPwd(e.target.value);
+                if (pwdMsg && !pwdMsg.ok) setPwdMsg(null);
+              }}
+              autoComplete="new-password"
+              placeholder="至少 6 位，设置后可用账号密码登录"
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+            />
+          </label>
+          <label className="mt-3 block text-[13px]">
+            <span className="mb-1.5 block text-slate-500">确认新密码</span>
+            <input
+              type="password"
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && savePassword()}
+              autoComplete="new-password"
+              placeholder="再次输入新密码"
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+            />
+          </label>
+          <button
+            onClick={savePassword}
+            disabled={pwdBusy || !newPwd || newPwd !== confirmPwd || (user.hasPassword && !oldPwd)}
+            className="mt-4 h-10 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {pwdBusy ? "保存中…" : "保存密码"}
+          </button>
+          {pwdMsg && (
+            <p className={`mt-2.5 text-[13px] ${pwdMsg.ok ? "text-emerald-600" : "text-red-500"}`}>{pwdMsg.text}</p>
+          )}
         </div>
       )}
     </div>

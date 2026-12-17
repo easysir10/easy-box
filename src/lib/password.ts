@@ -14,6 +14,13 @@ export function verifyPassword(password: string, stored: string): boolean {
   return candidate.length === hash.length && crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(hash));
 }
 
+/** 验证码注册的账号初始密码栏存非 scrypt 值（视为未设置密码） */
+export const NO_PASSWORD_SENTINEL = "nopassword";
+
+export function hasPasswordHash(stored: string): boolean {
+  return stored.startsWith("scrypt:");
+}
+
 export function adminUsername(): string {
   return process.env.ADMIN_USERNAME || "admin";
 }

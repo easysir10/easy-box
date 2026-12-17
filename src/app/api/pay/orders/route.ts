@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { currentUser, publicUser } from "@/lib/auth";
-import { getPointsPackage, POINTS_PACKAGES } from "@/lib/pricing";
+import { getPointsPackage, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES } from "@/lib/pricing";
 import { getPayProvider } from "@/lib/payment";
 import { createOrder, findUserById, listUserOrders } from "@/lib/store";
 
 /** 创建充值订单，返回收银台跳转地址 */
 export async function POST(req: Request) {
+  if (!ONLINE_PURCHASE_ENABLED) {
+    return NextResponse.json({ error: "在线购买暂未开放，请通过闲鱼购买卡密后兑换" }, { status: 403 });
+  }
   const user = await currentUser();
   if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
 

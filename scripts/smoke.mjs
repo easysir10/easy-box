@@ -54,7 +54,6 @@ async function userPoints(cookie = userCookie) {
 }
 
 const tmp = fs.mkdtempSync(path.join(process.cwd(), ".smoke-"));
-const username = `smoke_${Date.now().toString(36)}`;
 
 // ---------- 1. 管理员账号登录（内置 admin 账号）----------
 {
@@ -76,12 +75,12 @@ const username = `smoke_${Date.now().toString(36)}`;
   check("admin wrong password rejected", rw.status === 401, `status=${rw.status}`);
 }
 
-// ---------- 2. 生成卡密 ----------
+// ---------- 2. 生成卡密（带投放渠道，用于渠道归因统计）----------
 let key = "";
 {
   const r = await api(
     "/api/admin/keys",
-    { method: "POST", body: JSON.stringify({ count: 1, points: 50, note: "smoke-test" }) },
+    { method: "POST", body: JSON.stringify({ count: 1, points: 50, note: "smoke-test", channel: "smoke-channel" }) },
     adminCookie
   );
   const d = await r.json();
@@ -89,16 +88,42 @@ let key = "";
   check("admin generate keys", r.ok && /^EB-/.test(key), key);
 }
 
-// ---------- 3. 注册新用户（赠送点数）----------
+// ---------- 3. 邮箱验证码登录/注册（mock 邮件渠道）----------
+const email = `smoke_${Date.now().toString(36)}@qq.com`;
 let signupBonus = 0;
+let taskBonus = 0;
 {
-  const r = await api("/api/auth/register", {
+  const rs = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
+  const ds = await rs.json();
+  check("email code sent (mock)", rs.ok && /^\d{6}$/.test(ds.devCode ?? ""), `status=${rs.status} ${ds.error || ""}`);
+
+  // 60 秒内重复发送被限流
+  const rs2 = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
+  check("email resend throttled", rs2.status === 429, `status=${rs2.status}`);
+
+  // 一次性邮箱域名被拒
+  const rt = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email: "a@mailinator.com" }) });
+  check("disposable email rejected", rt.status === 400, `status=${rt.status}`);
+
+  // 错误验证码被拒
+  const rw = await api("/api/auth/email", {
     method: "POST",
-    body: JSON.stringify({ username, password: "smoke-pass-123" }),
+    headers: { "x-forwarded-for": "203.0.113.9" },
+    body: JSON.stringify({ email, code: "000000", ref: "smoke-ref" }),
+  });
+  check("wrong email code rejected", rw.status === 401, `status=${rw.status}`);
+
+  // 正确验证码：未注册邮箱自动建号并送点（大小写归一化）
+  const r = await api("/api/auth/email", {
+    method: "POST",
+    headers: { "x-forwarded-for": "203.0.113.9" },
+    body: JSON.stringify({ email: email.toUpperCase(), code: ds.devCode, ref: "smoke-ref" }),
   });
   const d = await r.json();
-  check("register user", r.ok && d.user?.username === username, `status=${r.status} ${d.error || ""}`);
+  const maskedEmail = `${email.slice(0, 1)}***@qq.com`;
+  check("email login auto-register", r.ok && d.created === true && d.user?.username === maskedEmail, `status=${r.status} ${d.error || ""}`);
   signupBonus = d.bonus ?? 0;
+  taskBonus = d.taskBonus ?? 0;
   check("signup bonus granted", signupBonus >= 0 && d.user?.points === signupBonus, `bonus=${signupBonus}`);
   userCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
 
@@ -107,34 +132,51 @@ let signupBonus = 0;
   check("non-admin rejected from admin api", ra.status === 401 || ra.status === 403, `status=${ra.status}`);
 }
 
-// ---------- 4. 重复用户名被拒 ----------
+// ---------- 4. 同一邮箱再次验证码登录 = 同一账号；验证码账号无密码可登录 ----------
 {
-  const r = await api("/api/auth/register", {
-    method: "POST",
-    body: JSON.stringify({ username, password: "another-pass" }),
-  });
-  check("duplicate username rejected", r.status === 409, `status=${r.status}`);
-}
+  const rs = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
+  const ds = await rs.json();
+  check("email resend allowed after code used", rs.ok && !!ds.devCode, `status=${rs.status}`);
 
-// ---------- 5. 密码错误被拒 / 正常登录 ----------
-{
-  const r = await api("/api/auth/login", {
-    method: "POST",
-    body: JSON.stringify({ username, password: "wrong-pass" }),
-  });
-  check("wrong password rejected", r.status === 401, `status=${r.status}`);
+  const r = await api("/api/auth/email", { method: "POST", body: JSON.stringify({ email, code: ds.devCode }) });
+  const d = await r.json();
+  check("email re-login same account", r.ok && d.created === false && d.user?.points === signupBonus, `points=${d.user?.points}`);
 
-  const r2 = await api("/api/auth/login", {
+  const rw = await api("/api/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password: "smoke-pass-123" }),
+    body: JSON.stringify({ username: email, password: "guess-password-1" }),
   });
-  const d2 = await r2.json();
-  check(
-    "login ok",
-    r2.ok && d2.user?.username === username && d2.user?.points === signupBonus,
-    `points=${d2.user?.points}`
-  );
-  userCookie = (r2.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+  check("email account rejects password login before set", rw.status === 401, `status=${rw.status}`);
+
+  // 账号设置：设置密码 → 可用密码登录；改密需旧密码
+  const rp = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ password: "my-secret-1" }) }, userCookie);
+  const dp = await rp.json();
+  check("set password on code account", rp.ok && dp.user?.hasPassword === true, `status=${rp.status} ${dp.error || ""}`);
+
+  const rl = await api("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username: email, password: "my-secret-1" }),
+  });
+  check("password login after set", rl.ok && !!rl.headers.getSetCookie?.().length, `status=${rl.status}`);
+
+  const rc0 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ password: "my-secret-2" }) }, userCookie);
+  check("change password requires old", rc0.status === 400, `status=${rc0.status}`);
+  const rc1 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ oldPassword: "wrong-old", password: "my-secret-2" }) }, userCookie);
+  check("change password wrong old rejected", rc1.status === 403, `status=${rc1.status}`);
+  const rc2 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ oldPassword: "my-secret-1", password: "my-secret-2" }) }, userCookie);
+  const dc2 = await rc2.json();
+  check("change password ok", rc2.ok && dc2.ok === true, `status=${rc2.status} ${dc2.error || ""}`);
+
+  const rl2 = await api("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username: email, password: "my-secret-2" }),
+  });
+  check("login with changed password", rl2.ok, `status=${rl2.status}`);
+
+  const me = await api("/api/auth/me", {}, userCookie);
+  const dm = await me.json();
+  const masked = `${email.slice(0, 1)}***@qq.com`;
+  check("session works with masked display name", me.ok && dm.user?.username === masked, `username=${dm.user?.username}`);
 }
 
 // ---------- 6. 兑换卡密（闲鱼发货场景）----------
@@ -222,35 +264,44 @@ let audioRan = false;
   }
 }
 
-// ---------- 11. 点数扣减校验（bonus + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1)）----------
+// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1)）----------
 {
   const points = await userPoints();
-  const expected = signupBonus + 50 - 1 - 2 - (audioRan ? 1 : 0);
+  // 首次任务成功奖励在第一个任务完成时发放（每用户一次，注册响应里的 taskBonus 即本次可得额度）
+  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0);
   check("points deducted correctly", points === expected, `points=${points} expected=${expected}`);
 }
 
-// ---------- 12. 在线充值（模拟支付）+ 幂等回调 ----------
+// ---------- 12. 在线充值（模拟支付）+ 幂等回调 + 首充奖励 ----------
+const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
 {
   const r = await api("/api/pay/orders", { method: "POST", body: JSON.stringify({ packageId: "standard" }) }, userCookie);
-  const d = await r.json();
-  check("create order", r.ok && !!d.orderNo && !!d.payUrl, `orderNo=${d.orderNo} ${d.error || ""}`);
+  if (!purchaseEnabled) {
+    check("online purchase disabled", r.status === 403, `status=${r.status}`);
+  } else {
+    const rset = await api("/api/admin/settings", {}, adminCookie);
+    const firstBonus = rset.ok ? ((await rset.json()).firstRechargeBonusPoints ?? 0) : 0;
 
-  const before = await userPoints();
-  const r2 = await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
-  const d2 = await r2.json();
-  check("mock pay paid", r2.ok && d2.status === "paid", `status=${d2.status} ${d2.error || ""}`);
-  const after = await userPoints();
-  check("points credited +20", after === before + 20, `before=${before} after=${after}`);
+    const d = await r.json();
+    check("create order", r.ok && !!d.orderNo && !!d.payUrl, `orderNo=${d.orderNo} ${d.error || ""}`);
 
-  // 重复回调不重复上点
-  await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
-  const afterDup = await userPoints();
-  check("duplicate callback idempotent", afterDup === after, `points=${afterDup}`);
+    const before = await userPoints();
+    const r2 = await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
+    const d2 = await r2.json();
+    check("mock pay paid", r2.ok && d2.status === "paid", `status=${d2.status} ${d2.error || ""}`);
+    const after = await userPoints();
+    check("points credited +20 (+first bonus)", after === before + 20 + firstBonus, `before=${before} after=${after} firstBonus=${firstBonus}`);
 
-  // 订单状态可查
-  const r3 = await api(`/api/pay/orders/${d.orderNo}`, {}, userCookie);
-  const d3 = await r3.json();
-  check("order status paid", r3.ok && d3.status === "paid", `status=${d3.status}`);
+    // 重复回调不重复上点
+    await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
+    const afterDup = await userPoints();
+    check("duplicate callback idempotent", afterDup === after, `points=${afterDup}`);
+
+    // 订单状态可查
+    const r3 = await api(`/api/pay/orders/${d.orderNo}`, {}, userCookie);
+    const d3 = await r3.json();
+    check("order status paid", r3.ok && d3.status === "paid", `status=${d3.status}`);
+  }
 }
 
 // ---------- 13. 未登录访问被拒 ----------
@@ -266,6 +317,20 @@ let audioRan = false;
   fd.set("params", "{}");
   const rj = await api("/api/jobs", { method: "POST", body: fd });
   check("anonymous job rejected", rj.status === 401, `status=${rj.status}`);
+}
+
+// ---------- 14. 渠道归因统计（?ref 注册来源 + 卡密投放渠道）----------
+{
+  const rs = await api("/api/admin/stats", {}, adminCookie);
+  const s = await rs.json();
+  const byRef = (s.channels ?? []).find((c) => c.channel === "smoke-ref");
+  const byCard = (s.channels ?? []).find((c) => c.channel === "smoke-channel");
+  check(
+    "channel attribution: ref signups",
+    !!byRef && byRef.users >= 1 && byRef.paidOrders >= 1 && byRef.revenueCents >= 990,
+    `users=${byRef?.users} paid=${byRef?.paidOrders} revenue=${byRef?.revenueCents}`
+  );
+  check("channel attribution: card redeems", !!byCard && byCard.cardsRedeemed >= 1, `redeemed=${byCard?.cardsRedeemed}`);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

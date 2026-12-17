@@ -19,6 +19,9 @@ type Stats = {
   jobsProcessing: number;
   pointsSpent: number;
   byTool: { id: string; name: string; total: number; done: number; failed: number }[];
+  channels: { channel: string; users: number; cardsRedeemed: number; paidOrders: number; revenueCents: number }[];
+  feedbacksTotal: number;
+  feedbacksOpen: number;
 };
 
 type KeyRow = {
@@ -28,6 +31,7 @@ type KeyRow = {
   status: "active" | "used" | "disabled";
   createdAt: number;
   note?: string;
+  channel?: string;
 };
 
 type UserRow = {
@@ -35,6 +39,7 @@ type UserRow = {
   username: string;
   points: number;
   status: "active" | "disabled";
+  channel?: string;
   createdAt: number;
 };
 
@@ -60,14 +65,37 @@ type JobRow = {
   error?: string;
 };
 
+type FeedbackRow = {
+  id: number;
+  username: string;
+  type: "bug" | "suggestion";
+  tool?: string;
+  content: string;
+  contact?: string;
+  status: "open" | "processing" | "resolved" | "closed";
+  reply?: string;
+  compensationPoints: number;
+  createdAt: number;
+};
+
+type MeUser = { id: number; username: string; points: number; role: "user" | "admin" };
+
 function fmtTime(ts: number): string {
   return new Date(ts).toLocaleString("zh-CN", { hour12: false });
 }
 
 const TOOL_NAME_MAP = Object.fromEntries(TOOLS.map((t) => [t.id, t.name]));
 
+const FEEDBACK_STATUS: Record<FeedbackRow["status"], { label: string; cls: string }> = {
+  open: { label: "待处理", cls: "bg-amber-50 text-amber-700" },
+  processing: { label: "处理中", cls: "bg-sky-50 text-sky-700" },
+  resolved: { label: "已解决", cls: "bg-emerald-50 text-emerald-700" },
+  closed: { label: "已关闭", cls: "bg-slate-100 text-slate-500" },
+};
+
 export default function AdminClient() {
-  const [authed, setAuthed] = useState<boolean | null>(null);
+  // me === undefined 表示会话状态加载中；null 未登录；普通用户 → 无权限页；admin → 控制台
+  const [me, setMe] = useState<MeUser | null | undefined>(undefined);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [stats, setStats] = useState<Stats | null>(null);
@@ -75,45 +103,77 @@ export default function AdminClient() {
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [users, setUsers] = useState<UserRow[]>([]);
   const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [feedbacks, setFeedbacks] = useState<FeedbackRow[]>([]);
   const [signupBonus, setSignupBonus] = useState<number | null>(null);
   const [signupBonusInput, setSignupBonusInput] = useState("");
+  const [taskBonusInput, setTaskBonusInput] = useState("");
+  const [firstRechargeInput, setFirstRechargeInput] = useState("");
+  const [xianyuKeywordInput, setXianyuKeywordInput] = useState("");
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [count, setCount] = useState("10");
   const [points, setPoints] = useState("5");
   const [note, setNote] = useState("");
+  const [channel, setChannel] = useState("");
   const [created, setCreated] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState<"cards" | "jobs" | "users" | "orders">("cards");
+  const [tab, setTab] = useState<"cards" | "jobs" | "users" | "orders" | "feedback">("cards");
   const [cardSearch, setCardSearch] = useState("");
   const [userSearch, setUserSearch] = useState("");
+  const [fbActiveId, setFbActiveId] = useState<number | null>(null);
+  const [fbReply, setFbReply] = useState("");
+  const [fbStatus, setFbStatus] = useState<FeedbackRow["status"]>("processing");
+  const [fbPoints, setFbPoints] = useState("");
+  const [fbMsg, setFbMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fbBusy, setFbBusy] = useState(false);
+
+  const refreshMe = useCallback(async (): Promise<MeUser | null> => {
+    try {
+      const r = await fetch("/api/auth/me");
+      const d = (await r.json()) as { user: MeUser | null };
+      setMe(d.user);
+      return d.user;
+    } catch {
+      setMe(null);
+      return null;
+    }
+  }, []);
 
   const loadAll = useCallback(async (): Promise<boolean> => {
     setRefreshing(true);
     try {
-      const [rs, rk, rj, ru, ro, rset] = await Promise.all([
+      const [rs, rk, rj, ru, ro, rset, rf] = await Promise.all([
         fetch("/api/admin/stats"),
         fetch("/api/admin/keys"),
         fetch("/api/admin/jobs"),
         fetch("/api/admin/users"),
         fetch("/api/admin/orders"),
         fetch("/api/admin/settings"),
+        fetch("/api/admin/feedbacks"),
       ]);
       if (rs.status === 401) {
-        setAuthed(false);
+        setMe(null);
         return false;
       }
-      setAuthed(true);
       setStats(await rs.json());
       setCards((await rk.json()).cards);
       setJobs((await rj.json()).jobs);
       setUsers((await ru.json()).users);
       setOrders((await ro.json()).orders);
-      const settingsData = (await rset.json()) as { signupBonusPoints: number };
+      setFeedbacks((await rf.json()).feedbacks);
+      const settingsData = (await rset.json()) as {
+        signupBonusPoints: number;
+        taskBonusPoints: number;
+        firstRechargeBonusPoints: number;
+        xianyuKeyword: string;
+      };
       setSignupBonus(settingsData.signupBonusPoints);
       setSignupBonusInput(String(settingsData.signupBonusPoints));
+      setTaskBonusInput(String(settingsData.taskBonusPoints));
+      setFirstRechargeInput(String(settingsData.firstRechargeBonusPoints));
+      setXianyuKeywordInput(settingsData.xianyuKeyword);
       return true;
     } finally {
       setRefreshing(false);
@@ -121,11 +181,17 @@ export default function AdminClient() {
   }, []);
 
   useEffect(() => {
-    loadAll();
-    const h = () => loadAll();
+    refreshMe().then((u) => {
+      if (u?.role === "admin") loadAll();
+    });
+    const h = () => {
+      refreshMe().then((u) => {
+        if (u?.role === "admin") loadAll();
+      });
+    };
     window.addEventListener("tb:refresh", h);
     return () => window.removeEventListener("tb:refresh", h);
-  }, [loadAll]);
+  }, [loadAll, refreshMe]);
 
   async function login() {
     setErr("");
@@ -134,20 +200,22 @@ export default function AdminClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username: username.trim(), password }),
     });
-    if (!r.ok) {
-      const d = await r.json();
+    const d = (await r.json()) as { user?: MeUser; error?: string };
+    if (!r.ok || !d.user) {
       setErr(d.error || "登录失败");
       return;
     }
     setPassword("");
-    // 用管理员会话拉取数据；普通账号登录成功但无权限时在这里拦下
-    setAuthed(null);
-    const ok = await loadAll();
-    if (!ok) {
-      await fetch("/api/auth/logout", { method: "POST" });
-      setErr("该账号没有管理员权限");
-      return;
-    }
+    setMe(d.user);
+    if (d.user.role === "admin") loadAll();
+    window.dispatchEvent(new Event("tb:refresh"));
+  }
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    setMe(null);
+    setUsername("");
+    setErr("");
     window.dispatchEvent(new Event("tb:refresh"));
   }
 
@@ -157,7 +225,7 @@ export default function AdminClient() {
     const r = await fetch("/api/admin/keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ count: Number(count), points: Number(points), note }),
+      body: JSON.stringify({ count: Number(count), points: Number(points), note, channel: channel.trim() }),
     });
     const d = await r.json();
     if (!r.ok) {
@@ -188,13 +256,51 @@ export default function AdminClient() {
     setNote(`${pkg.name}-${now.getMonth() + 1}月${now.getDate()}日`);
   }
 
+  function openFeedback(f: FeedbackRow) {
+    setFbActiveId(f.id);
+    setFbReply(f.reply ?? "");
+    setFbStatus(f.status === "open" ? "processing" : f.status);
+    setFbPoints("");
+    setFbMsg(null);
+  }
+
+  async function feedbackAction(action: "reply" | "compensate") {
+    if (!fbActiveId || fbBusy) return;
+    setFbBusy(true);
+    setFbMsg(null);
+    try {
+      const r = await fetch("/api/admin/feedbacks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: fbActiveId,
+          action,
+          reply: fbReply,
+          status: fbStatus,
+          points: Number(fbPoints),
+        }),
+      });
+      const d = (await r.json()) as { error?: string };
+      if (!r.ok) {
+        setFbMsg({ ok: false, text: d.error || "操作失败" });
+        return;
+      }
+      setFbMsg({ ok: true, text: action === "compensate" ? "补偿已发到用户账户" : "已保存" });
+      if (action === "compensate") setFbPoints("");
+      await loadAll();
+    } finally {
+      setFbBusy(false);
+    }
+  }
+
   const filteredCards = useMemo(() => {
     const q = cardSearch.trim().toLowerCase();
     if (!q) return cards;
     return cards.filter(
       (c) =>
         c.key.toLowerCase().includes(q) ||
-        (c.note && c.note.toLowerCase().includes(q))
+        (c.note && c.note.toLowerCase().includes(q)) ||
+        (c.channel && c.channel.toLowerCase().includes(q))
     );
   }, [cards, cardSearch]);
 
@@ -213,7 +319,7 @@ export default function AdminClient() {
     return Math.max(1, ...sortedByTool.map((t) => t.total));
   }, [sortedByTool]);
 
-  if (authed === null) {
+  if (me === undefined) {
     return (
       <div className="flex items-center justify-center py-20 text-[14px] text-slate-400">
         加载中…
@@ -221,7 +327,28 @@ export default function AdminClient() {
     );
   }
 
-  if (!authed) {
+  if (me && me.role !== "admin") {
+    return (
+      <div className="mx-auto max-w-sm rounded-2xl border border-slate-200/80 bg-white p-8 text-center">
+        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-red-50 text-[18px] text-red-500">
+          !
+        </div>
+        <h1 className="mt-4 text-[19px] font-bold tracking-[-0.02em] text-slate-900">没有权限</h1>
+        <p className="mt-2 text-[13px] leading-[1.7] text-slate-400">
+          当前登录的是普通账号「{me.username}」，<br />
+          请退出登录后使用管理员账号登录管理后台。
+        </p>
+        <button
+          onClick={logout}
+          className="mt-5 h-10.5 w-full rounded-xl bg-sky-500 text-[14px] font-semibold text-white transition hover:bg-sky-600"
+        >
+          退出登录
+        </button>
+      </div>
+    );
+  }
+
+  if (!me) {
     return (
       <div className="mx-auto max-w-sm rounded-2xl border border-slate-200/80 bg-white p-8">
         <h1 className="text-[20px] font-bold tracking-[-0.02em] text-slate-900">管理后台</h1>
@@ -278,6 +405,12 @@ export default function AdminClient() {
           >
             返回首页
           </Link>
+          <button
+            onClick={logout}
+            className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3.5 text-[13px] font-medium text-slate-600 transition hover:border-red-300 hover:text-red-600"
+          >
+            退出登录
+          </button>
         </div>
       </div>
 
@@ -324,32 +457,98 @@ export default function AdminClient() {
               {stats.pointsSpent}
             </p>
           </div>
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <p className="text-[13px] text-slate-400">待处理反馈</p>
+            <p
+              className={`mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums ${
+                stats.feedbacksOpen > 0 ? "text-amber-600" : "text-slate-900"
+              }`}
+            >
+              {stats.feedbacksOpen}
+            </p>
+            <p className="mt-2 text-[12px] tabular-nums text-slate-400">累计 {stats.feedbacksTotal} 条</p>
+          </div>
         </div>
       )}
 
       {/* Settings */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
         <h2 className="text-[15.5px] font-semibold text-slate-900">站点设置</h2>
-        <p className="mt-1 text-[13px] text-slate-400">新用户注册赠送点数，立即生效</p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <input
-            type="number"
-            value={signupBonusInput}
-            min={0}
-            max={10000}
-            onChange={(e) => {
-              setSignupBonusInput(e.target.value);
-              setSettingsSaved(false);
-            }}
-            className="h-10 w-36 rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
-          />
+        <p className="mt-1 text-[13px] text-slate-400">
+          赠送节奏与闲鱼复购引导，保存后立即生效；赠送点数建议低于闲鱼最低档卡密面值，避免买家觉得卡密白买
+        </p>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1.5 block text-[13px] text-slate-500">注册直送点数</span>
+            <input
+              type="number"
+              value={signupBonusInput}
+              min={0}
+              max={10000}
+              onChange={(e) => {
+                setSignupBonusInput(e.target.value);
+                setSettingsSaved(false);
+              }}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[13px] text-slate-500">首次任务成功奖励（0 = 关闭）</span>
+            <input
+              type="number"
+              value={taskBonusInput}
+              min={0}
+              max={10000}
+              onChange={(e) => {
+                setTaskBonusInput(e.target.value);
+                setSettingsSaved(false);
+              }}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[13px] text-slate-500">首充加送点数（仅在线购买，0 = 关闭）</span>
+            <input
+              type="number"
+              value={firstRechargeInput}
+              min={0}
+              max={10000}
+              onChange={(e) => {
+                setFirstRechargeInput(e.target.value);
+                setSettingsSaved(false);
+              }}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1.5 block text-[13px] text-slate-500">
+              闲鱼搜索词（引导复购，空 = 不显示；不要填微信号等站外引流词）
+            </span>
+            <input
+              value={xianyuKeywordInput}
+              maxLength={32}
+              placeholder="如 你的店铺名或商品关键词"
+              onChange={(e) => {
+                setXianyuKeywordInput(e.target.value);
+                setSettingsSaved(false);
+              }}
+              className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white"
+            />
+          </label>
+        </div>
+        <div className="mt-4 flex items-center gap-3">
           <button
             type="button"
             onClick={async () => {
               const r = await fetch("/api/admin/settings", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ signupBonusPoints: Number(signupBonusInput) }),
+                body: JSON.stringify({
+                  signupBonusPoints: Number(signupBonusInput),
+                  taskBonusPoints: Number(taskBonusInput),
+                  firstRechargeBonusPoints: Number(firstRechargeInput),
+                  xianyuKeyword: xianyuKeywordInput,
+                }),
               });
               const d = (await r.json()) as { signupBonusPoints?: number; error?: string };
               if (r.ok) {
@@ -361,7 +560,7 @@ export default function AdminClient() {
             }}
             className="h-10 rounded-xl bg-sky-500 px-5 text-[13.5px] font-semibold text-white transition hover:bg-sky-600"
           >
-            保存
+            保存设置
           </button>
           {settingsSaved && <span className="text-[13px] text-emerald-600">已保存</span>}
         </div>
@@ -413,6 +612,18 @@ export default function AdminClient() {
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="如 体验卡-12月第1批"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white"
+              />
+            </label>
+            <label className="sm:col-span-6">
+              <span className="mb-1.5 block text-[13px] text-slate-500">
+                投放渠道（可选，如 闲鱼-视频压缩；用于渠道引流统计）
+              </span>
+              <input
+                value={channel}
+                maxLength={32}
+                onChange={(e) => setChannel(e.target.value)}
+                placeholder="如 闲鱼-视频压缩"
                 className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white"
               />
             </label>
@@ -481,6 +692,46 @@ export default function AdminClient() {
         </section>
       </div>
 
+      {/* Channel attribution */}
+      {stats && stats.channels.length > 0 && (
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
+          <h2 className="text-[15.5px] font-semibold text-slate-900">渠道引流效果</h2>
+          <p className="mt-1 text-[13px] text-slate-400">
+            按注册来源（?ref=）与卡密投放渠道聚合，用于决定加大哪个闲鱼商品的投放
+          </p>
+          <div className="mt-4 max-h-72 overflow-auto">
+            <table className="w-full text-[13.5px]">
+              <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                <tr>
+                  <th className="py-2.5 pr-4 font-medium">渠道</th>
+                  <th className="py-2.5 pr-4 font-medium">注册用户</th>
+                  <th className="py-2.5 pr-4 font-medium">已兑换卡密</th>
+                  <th className="py-2.5 pr-4 font-medium">已付订单</th>
+                  <th className="py-2.5 font-medium">收入</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {stats.channels.map((ch) => (
+                  <tr key={ch.channel} className="hover:bg-slate-50/60">
+                    <td className="py-3 pr-4">
+                      <span className="rounded-md bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-600">
+                        {ch.channel}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4 text-[13.5px] font-medium tabular-nums text-slate-700">{ch.users}</td>
+                    <td className="py-3 pr-4 text-[13.5px] tabular-nums text-slate-700">{ch.cardsRedeemed}</td>
+                    <td className="py-3 pr-4 text-[13.5px] tabular-nums text-slate-700">{ch.paidOrders}</td>
+                    <td className="py-3 text-[13.5px] font-medium tabular-nums text-emerald-600">
+                      {formatPrice(ch.revenueCents)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Records Tabs */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
         <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
@@ -529,6 +780,20 @@ export default function AdminClient() {
             >
               订单 ({orders.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTab("feedback")}
+              className={`h-9 rounded-xl px-4 text-[13.5px] font-medium transition ${
+                tab === "feedback"
+                  ? "bg-sky-500 text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              反馈建议 ({feedbacks.length})
+              {stats && stats.feedbacksOpen > 0 && (
+                <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-400 align-middle" />
+              )}
+            </button>
           </div>
 
           {tab === "cards" && (
@@ -549,7 +814,7 @@ export default function AdminClient() {
           )}
         </div>
 
-        {tab === "cards" ? (
+        {tab === "cards" && (
           <div className="mt-4 max-h-[28rem] overflow-auto">
             {filteredCards.length === 0 ? (
               <p className="py-12 text-center text-[14px] text-slate-400">暂无卡密记录</p>
@@ -560,6 +825,7 @@ export default function AdminClient() {
                     <th className="py-2.5 pr-4 font-medium">卡密</th>
                     <th className="py-2.5 pr-4 font-medium">剩余 / 总点数</th>
                     <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 pr-4 font-medium">渠道</th>
                     <th className="py-2.5 pr-4 font-medium">生成时间</th>
                     <th className="py-2.5 font-medium">备注</th>
                   </tr>
@@ -610,6 +876,15 @@ export default function AdminClient() {
                             </span>
                           )}
                         </td>
+                        <td className="py-3 pr-4">
+                          {c.channel ? (
+                            <span className="rounded-md bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-600">
+                              {c.channel}
+                            </span>
+                          ) : (
+                            <span className="text-[13px] text-slate-300">—</span>
+                          )}
+                        </td>
                         <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">
                           {fmtTime(c.createdAt)}
                         </td>
@@ -621,7 +896,9 @@ export default function AdminClient() {
               </table>
             )}
           </div>
-        ) : (
+        )}
+
+        {tab === "jobs" && (
           <div className="mt-4 max-h-[28rem] overflow-auto">
             {jobs.length === 0 ? (
               <p className="py-12 text-center text-[14px] text-slate-400">暂无任务记录</p>
@@ -688,6 +965,7 @@ export default function AdminClient() {
                     <th className="py-2.5 pr-4 font-medium">用户名</th>
                     <th className="py-2.5 pr-4 font-medium">剩余点数</th>
                     <th className="py-2.5 pr-4 font-medium">状态</th>
+                    <th className="py-2.5 pr-4 font-medium">来源渠道</th>
                     <th className="py-2.5 font-medium">注册时间</th>
                   </tr>
                 </thead>
@@ -702,6 +980,15 @@ export default function AdminClient() {
                           <span className="rounded-md bg-red-50 px-2.5 py-0.5 text-[12px] text-red-600">已禁用</span>
                         ) : (
                           <span className="rounded-md bg-emerald-50 px-2.5 py-0.5 text-[12px] text-emerald-700">正常</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-4">
+                        {u.channel ? (
+                          <span className="rounded-md bg-violet-50 px-2.5 py-0.5 text-[12px] text-violet-600">
+                            {u.channel}
+                          </span>
+                        ) : (
+                          <span className="text-[13px] text-slate-300">直接注册</span>
                         )}
                       </td>
                       <td className="py-3 text-[13px] tabular-nums text-slate-400">{fmtTime(u.createdAt)}</td>
@@ -754,6 +1041,199 @@ export default function AdminClient() {
               </table>
             )}
           </div>
+        )}
+        {tab === "feedback" && (
+          <>
+            <div className="mt-4 max-h-[28rem] overflow-auto">
+              {feedbacks.length === 0 ? (
+                <p className="py-12 text-center text-[14px] text-slate-400">暂无反馈</p>
+              ) : (
+                <table className="w-full text-[13.5px]">
+                  <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
+                    <tr>
+                      <th className="py-2.5 pr-4 font-medium">时间</th>
+                      <th className="py-2.5 pr-4 font-medium">类型</th>
+                      <th className="py-2.5 pr-4 font-medium">用户</th>
+                      <th className="py-2.5 pr-4 font-medium">内容</th>
+                      <th className="py-2.5 pr-4 font-medium">状态</th>
+                      <th className="py-2.5 pr-4 font-medium">补偿</th>
+                      <th className="py-2.5 font-medium">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {feedbacks.map((f) => {
+                      const badge = FEEDBACK_STATUS[f.status];
+                      return (
+                        <tr key={f.id} className="hover:bg-slate-50/60">
+                          <td className="py-3 pr-4 text-[13px] tabular-nums text-slate-400">
+                            {fmtTime(f.createdAt)}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`rounded-md px-2.5 py-0.5 text-[12px] font-medium ${
+                                f.type === "bug" ? "bg-red-50 text-red-600" : "bg-violet-50 text-violet-600"
+                              }`}
+                            >
+                              {f.type === "bug" ? "问题" : "建议"}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4 text-[13px] text-slate-600">
+                            <span className="block max-w-28 truncate" title={f.username}>
+                              {f.username}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4 text-[13px] text-slate-600">
+                            <span
+                              className="block max-w-72 truncate"
+                              title={f.tool ? `【${TOOL_NAME_MAP[f.tool] || f.tool}】${f.content}` : f.content}
+                            >
+                              {f.tool && (
+                                <span className="mr-1.5 text-slate-400">[{TOOL_NAME_MAP[f.tool] || f.tool}]</span>
+                              )}
+                              {f.content}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span className={`rounded-md px-2.5 py-0.5 text-[12px] ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4 text-[13px] tabular-nums">
+                            {f.compensationPoints > 0 ? (
+                              <span className="font-medium text-emerald-600">+{f.compensationPoints} 点</span>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                          <td className="py-3">
+                            <button
+                              type="button"
+                              onClick={() => openFeedback(f)}
+                              className="rounded-lg border border-slate-200 px-3 py-1.5 text-[12.5px] font-medium text-slate-600 transition hover:border-sky-300 hover:text-sky-700"
+                            >
+                              处理
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {fbActiveId && (() => {
+              const f = feedbacks.find((x) => x.id === fbActiveId);
+              if (!f) return null;
+              return (
+                <div className="mt-4 rounded-2xl border border-sky-200/80 bg-sky-50/40 p-5">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-[13.5px] font-medium text-slate-800">
+                      处理反馈 #{f.id} · 用户「{f.username}」
+                      {f.tool && (
+                        <span className="ml-2 rounded-md bg-slate-100 px-2 py-0.5 text-[12px] font-normal text-slate-500">
+                          {TOOL_NAME_MAP[f.tool] || f.tool}
+                        </span>
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setFbActiveId(null)}
+                      className="rounded-lg px-2 py-1 text-[12.5px] text-slate-400 transition hover:text-slate-600"
+                    >
+                      收起
+                    </button>
+                  </div>
+                  <p className="mt-2.5 whitespace-pre-wrap rounded-xl bg-white px-4 py-3 text-[13px] leading-[1.7] text-slate-700">
+                    {f.content}
+                  </p>
+                  {f.contact && (
+                    <p className="mt-2 text-[12.5px] text-slate-500">联系方式：{f.contact}</p>
+                  )}
+
+                  <div className="mt-4 grid gap-4 lg:grid-cols-5">
+                    <div className="lg:col-span-3">
+                      <div className="flex items-center gap-3">
+                        <span className="text-[13px] text-slate-500">状态</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(Object.keys(FEEDBACK_STATUS) as FeedbackRow["status"][]).map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => setFbStatus(s)}
+                              className={`h-8 rounded-lg px-3 text-[12.5px] font-medium transition ${
+                                fbStatus === s
+                                  ? "bg-sky-500 text-white"
+                                  : "bg-white text-slate-500 ring-1 ring-slate-200 hover:text-slate-700"
+                              }`}
+                            >
+                              {FEEDBACK_STATUS[s].label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        value={fbReply}
+                        onChange={(e) => setFbReply(e.target.value.slice(0, 500))}
+                        rows={3}
+                        placeholder="回复用户（会展示在对方的反馈列表里），留空则仅更新状态"
+                        className="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-[13.5px] leading-[1.7] text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-sky-400 focus:ring-2 focus:ring-sky-500/15"
+                      />
+                    </div>
+                    <div className="lg:col-span-2">
+                      <span className="text-[13px] text-slate-500">问题补偿点数</span>
+                      {f.compensationPoints > 0 ? (
+                        <p className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-[13px] font-medium text-emerald-700">
+                          已补偿 {f.compensationPoints} 点（每条反馈仅可补偿一次）
+                        </p>
+                      ) : (
+                        <>
+                          <div className="mt-2 flex gap-2">
+                            <input
+                              type="number"
+                              value={fbPoints}
+                              min={1}
+                              max={10000}
+                              onChange={(e) => setFbPoints(e.target.value)}
+                              placeholder="如 2"
+                              className="h-10 min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-[14px] tabular-nums outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-500/15"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => feedbackAction("compensate")}
+                              disabled={fbBusy || !(Number(fbPoints) >= 1)}
+                              className="h-10 shrink-0 rounded-xl bg-emerald-600 px-4 text-[13px] font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-45"
+                            >
+                              补偿
+                            </button>
+                          </div>
+                          <p className="mt-1.5 text-[12px] text-slate-400">
+                            点数直接发到用户账户并记入流水，补偿后该条反馈不可重复补偿
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => feedbackAction("reply")}
+                      disabled={fbBusy}
+                      className="h-9.5 rounded-xl bg-sky-500 px-5 text-[13.5px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {fbBusy ? "处理中…" : "保存"}
+                    </button>
+                    {fbMsg && (
+                      <span className={`text-[13px] font-medium ${fbMsg.ok ? "text-emerald-600" : "text-red-600"}`}>
+                        {fbMsg.text}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </>
         )}
       </section>
     </div>

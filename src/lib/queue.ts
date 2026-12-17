@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { getJob, spendPoints, updateJob } from "./store";
+import { getJob, awardFirstTaskBonus, spendPoints, updateJob } from "./store";
 import { jobOutputDir, jobUploadDir, listOutputFiles, UPLOAD_DIR } from "./files";
 import { processTool } from "./processors";
 
@@ -44,6 +44,8 @@ async function runJob(jobId: string) {
       outputs: listOutputFiles(outputDir),
       finishedAt: Date.now(),
     });
+    // 首次任务成功奖励（幂等，每用户只发一次）
+    await awardFirstTaskBonus(job.userId);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });

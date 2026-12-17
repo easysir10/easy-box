@@ -82,11 +82,13 @@ export type Tx = {
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    username VARCHAR(32) NOT NULL UNIQUE,
+    username VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     role VARCHAR(16) NOT NULL DEFAULT 'user',
     points INT NOT NULL DEFAULT 0,
     status VARCHAR(16) NOT NULL DEFAULT 'active',
+    channel VARCHAR(32) NULL,
+    signup_ip VARCHAR(64) NULL,
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -97,6 +99,7 @@ const SCHEMA = [
     total_points INT NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'active',
     note VARCHAR(64),
+    channel VARCHAR(32) NULL,
     redeemed_by BIGINT UNSIGNED NULL,
     redeemed_at BIGINT NULL,
     created_at BIGINT NOT NULL,
@@ -142,10 +145,49 @@ const SCHEMA = [
     created_at BIGINT NOT NULL,
     INDEX idx_ledger_user (user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS sms_codes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    phone VARCHAR(20) NOT NULL,
+    code VARCHAR(6) NOT NULL,
+    ip VARCHAR(64) NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    used_at BIGINT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    INDEX idx_sms_phone (phone, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS email_codes (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(255) NOT NULL,
+    code VARCHAR(6) NOT NULL,
+    ip VARCHAR(64) NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    used_at BIGINT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    INDEX idx_email_codes_email (email, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   `CREATE TABLE IF NOT EXISTS settings (
     setting_key VARCHAR(64) PRIMARY KEY,
     setting_value VARCHAR(255) NOT NULL,
     updated_at BIGINT NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  // 用户反馈 / 建议：type = bug（问题反馈，可补偿点数）| suggestion（功能建议）
+  `CREATE TABLE IF NOT EXISTS feedbacks (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    type VARCHAR(16) NOT NULL DEFAULT 'bug',
+    tool VARCHAR(64) NULL,
+    content TEXT NOT NULL,
+    contact VARCHAR(64) NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'open',
+    reply TEXT NULL,
+    compensation_points INT NOT NULL DEFAULT 0,
+    compensated_at BIGINT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    INDEX idx_feedbacks_user (user_id),
+    INDEX idx_feedbacks_status (status)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
@@ -165,6 +207,29 @@ export function initSchema(): Promise<void> {
       );
       if (Number(roleCol?.c ?? 0) === 0) {
         await query("ALTER TABLE users ADD COLUMN role VARCHAR(16) NOT NULL DEFAULT 'user' AFTER password_hash");
+      }
+      // 邮箱即账号：username 列从 32 加宽到 255 以容纳邮箱地址
+      const usernameCol = await queryOne<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'username' AND CHARACTER_MAXIMUM_LENGTH >= 255`
+      );
+      if (Number(usernameCol?.c ?? 0) === 0) {
+        await query("ALTER TABLE users MODIFY username VARCHAR(255) NOT NULL");
+      }
+      // 渠道归因（闲鱼引流统计）：users.channel = 注册来源，users.signup_ip = 防薅羊毛，cards.channel = 卡密投放渠道
+      for (const m of [
+        { table: "users", column: "channel", ddl: "ALTER TABLE users ADD COLUMN channel VARCHAR(32) NULL AFTER status" },
+        { table: "users", column: "signup_ip", ddl: "ALTER TABLE users ADD COLUMN signup_ip VARCHAR(64) NULL AFTER channel" },
+        { table: "cards", column: "channel", ddl: "ALTER TABLE cards ADD COLUMN channel VARCHAR(32) NULL AFTER note" },
+      ]) {
+        const col = await queryOne<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
+           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+          [m.table, m.column]
+        );
+        if (Number(col?.c ?? 0) === 0) {
+          await query(m.ddl);
+        }
       }
     })().catch((e) => {
       schemaReady = null;
