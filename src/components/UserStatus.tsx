@@ -190,10 +190,19 @@ export default function UserStatus() {
         onClick={() => setMenuOpen((v) => !v)}
         className="flex h-10 items-center gap-1.5 rounded-xl px-3 text-[13.5px] font-medium text-slate-600 transition hover:bg-slate-100"
       >
-        <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-slate-200 text-[12px] font-bold text-slate-600">
+        <span
+          className={`flex h-6.5 w-6.5 items-center justify-center rounded-full text-[12px] font-bold ${
+            user.role === "admin" ? "bg-amber-100 text-amber-600" : "bg-slate-200 text-slate-600"
+          }`}
+        >
           {user.username.slice(0, 1).toUpperCase()}
         </span>
         <span className="hidden max-w-24 truncate sm:inline">{user.username}</span>
+        {user.role === "admin" && (
+          <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-600">
+            管理员
+          </span>
+        )}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5 text-slate-400">
           <path d="m6 9 6 6 6-6" />
         </svg>

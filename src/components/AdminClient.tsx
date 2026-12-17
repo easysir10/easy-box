@@ -122,6 +122,9 @@ export default function AdminClient() {
 
   useEffect(() => {
     loadAll();
+    const h = () => loadAll();
+    window.addEventListener("tb:refresh", h);
+    return () => window.removeEventListener("tb:refresh", h);
   }, [loadAll]);
 
   async function login() {
@@ -143,7 +146,9 @@ export default function AdminClient() {
     if (!ok) {
       await fetch("/api/auth/logout", { method: "POST" });
       setErr("该账号没有管理员权限");
+      return;
     }
+    window.dispatchEvent(new Event("tb:refresh"));
   }
 
   async function generate() {
