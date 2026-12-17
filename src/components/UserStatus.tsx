@@ -172,19 +172,21 @@ export default function UserStatus() {
 
   return (
     <div ref={wrapRef} className="relative flex items-center gap-2.5">
-      <Link
-        href="/recharge"
-        title="充值或兑换卡密"
-        className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
-      >
-        <span className="h-2 w-2 rounded-full bg-sky-500" />
-        <span className="text-[13px] text-sky-700">剩余</span>
-        <span className="text-[15px] font-bold tabular-nums text-sky-700">{user.points}</span>
-        <span className="text-[13px] text-sky-600/75">点</span>
-        <span className="ml-0.5 rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">
-          充值
-        </span>
-      </Link>
+      {user.role !== "admin" && (
+        <Link
+          href="/recharge"
+          title="充值或兑换卡密"
+          className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
+        >
+          <span className="h-2 w-2 rounded-full bg-sky-500" />
+          <span className="text-[13px] text-sky-700">剩余</span>
+          <span className="text-[15px] font-bold tabular-nums text-sky-700">{user.points}</span>
+          <span className="text-[13px] text-sky-600/75">点</span>
+          <span className="ml-0.5 rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">
+            充值
+          </span>
+        </Link>
+      )}
 
       <button
         onClick={() => setMenuOpen((v) => !v)}
