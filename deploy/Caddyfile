@@ -1,0 +1,8 @@
+{$DOMAIN} {
+	encode gzip
+	# 视频上传 500MB 上限 + multipart 开销，留足余量（对应 DEPLOY.md 的 client_max_body_size 600m）
+	request_body {
+		max_size 600MB
+	}
+	reverse_proxy app:3000
+}

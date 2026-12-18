@@ -230,7 +230,7 @@ export default function FeedbackClient() {
       <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
         <h2 className="text-[17px] font-semibold text-slate-900">我的反馈</h2>
         <p className="mt-1 text-[13px] text-slate-400">
-          提交后可在下方查看处理进度与站长回复；补偿点数会直接发到账户，可在充值页查看
+          提交后可在下方查看处理进度与站长回复；补偿点数会直接发到账户，可在兑换页查看
         </p>
         {feedbacks.length === 0 ? (
           <p className="py-10 text-center text-[13.5px] text-slate-400">还没有提交过反馈</p>

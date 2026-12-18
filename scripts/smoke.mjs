@@ -1,4 +1,4 @@
-// 全流程冒烟测试：后台登录 → 生成卡密 → 注册用户（送点）→ 兑换卡密 → 提交任务 → 在线充值（模拟支付）→ 下载
+// 全流程冒烟测试：后台登录 → 生成卡密 → 注册用户（送点）→ 兑换卡密 → 提交任务 → 下载（在线购买默认关闭：校验购买接口 403；SMOKE_ONLINE_PURCHASE=1 时连模拟支付一起测）
 // 用法：先启动服务（默认 http://127.0.0.1:3111），再 node scripts/smoke.mjs
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
