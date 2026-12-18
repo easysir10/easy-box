@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    name: typecheck · build · smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: easy_box
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=30
+
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: root
+      MYSQL_DATABASE: easy_box
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: admin123
+      AUTH_SECRET: ci-only-not-for-production
+      EMAIL_PROVIDER: mock
+      SMS_PROVIDER: mock
+      PAY_PROVIDER: mock
+      NEXT_PUBLIC_SITE_NAME: EasyBox
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3111
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Restore Next.js build cache
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-cache-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            next-cache-${{ runner.os }}-
+
+      - name: Build
+        run: npm run build
+
+      - name: Start server and wait for health
+        run: |
+          PORT=3111 npm start > server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3111/api/health; then
+              echo "server healthy after $i tries"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::server did not become healthy within 120s"
+          cat server.log
+          exit 1
+
+      - name: Smoke test (full flow)
+        run: node scripts/smoke.mjs
