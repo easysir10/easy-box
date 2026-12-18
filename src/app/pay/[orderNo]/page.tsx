@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
+import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import { getPayProvider } from "@/lib/payment";
 import { getOrder } from "@/lib/store";
 import MockPayClient from "@/components/MockPayClient";
@@ -8,6 +10,9 @@ export const metadata = { title: "收银台" };
 
 export default async function PayPage({ params }: { params: Promise<{ orderNo: string }> }) {
   const { orderNo } = await params;
+  if (!ONLINE_PURCHASE_ENABLED) {
+    redirect("/recharge");
+  }
   const user = await currentUser();
 
   if (!user) {

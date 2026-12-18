@@ -365,7 +365,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
             <b className="tabular-nums">{tool.cost}</b> 点。
             {ONLINE_PURCHASE_ENABLED
               ? "可以在充值页在线购买，或兑换闲鱼购买的卡密。"
-              : "请回闲鱼购买卡密，到充值页输入卡密兑换点数。"}
+              : "请回闲鱼购买卡密，到兑换页输入卡密兑换点数。"}
           </span>
           <Link
             href="/recharge"
