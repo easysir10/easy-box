@@ -1,7 +1,6 @@
 # EasyBox 生产编排：app + mysql + caddy(HTTPS 自动签证书)
 # 使用：整个 deploy/ 目录放在服务器 /data/easy-box/，与 .env 同目录。
-# 镜像由 deploy.sh 通过 APP_IMAGE 环境变量注入；手动起服时可在 .env 里固定
-# APP_IMAGE=ghcr.io/easysir10/easy-box:latest
+# 镜像：发布时由 deploy.sh 通过 APP_IMAGE 注入精确 sha tag；手动 compose 命令回退 latest
 services:
   mysql:
     image: mysql:8
@@ -21,7 +20,7 @@ services:
     networks: [internal]
 
   app:
-    image: ${APP_IMAGE}
+    image: ${APP_IMAGE:-ghcr.io/easysir10/easy-box:latest}
     restart: unless-stopped
     depends_on:
       mysql:
