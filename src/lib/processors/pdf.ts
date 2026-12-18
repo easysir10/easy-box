@@ -6,7 +6,12 @@ import { makeZip, splitBase } from "../files";
 import type { ProcessCtx } from "./index";
 
 async function loadPdf(p: string): Promise<PDFDocument> {
-  return PDFDocument.load(await fs.promises.readFile(p), { ignoreEncryption: true });
+  const doc = await PDFDocument.load(await fs.promises.readFile(p), { ignoreEncryption: true });
+  if (doc.isEncrypted) {
+    // ignoreEncryption 只是跳过检查，加密文档拷页会得到空白内容，明确拒绝并退点
+    throw new Error("该 PDF 带密码保护（已加密），暂不支持处理，请先解除密码后再上传");
+  }
+  return doc;
 }
 
 export async function mergePdfs(ctx: ProcessCtx): Promise<void> {

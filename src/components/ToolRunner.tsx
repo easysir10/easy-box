@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
-import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
+import { HEIC_UNSUPPORTED_TOOLS, ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 
 type JobState = {
@@ -69,31 +69,47 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     if (!list || list.length === 0) return;
     const incoming = Array.from(list);
     const maxBytes = tool.maxSizeMB * 1024 * 1024;
+    const maxTotalMB = tool.maxTotalMB ?? tool.maxSizeMB;
+    const reasons: string[] = [];
+
     const oversized = incoming.filter((f) => f.size > maxBytes);
-    const valid = incoming.filter((f) => f.size > 0 && f.size <= maxBytes);
-
     if (oversized.length > 0) {
-      setErr(
-        `有 ${oversized.length} 个文件超过单文件 ${tool.maxSizeMB}MB 限制，已自动忽略`
-      );
-    } else {
-      setErr("");
+      reasons.push(`${oversized.length} 个文件超过单文件 ${tool.maxSizeMB}MB`);
+    }
+    let pool = incoming.filter((f) => f.size > 0 && f.size <= maxBytes);
+
+    if (HEIC_UNSUPPORTED_TOOLS.has(tool.id)) {
+      const heic = pool.filter((f) => /\.(heic|heif)$/i.test(f.name));
+      pool = pool.filter((f) => !/\.(heic|heif)$/i.test(f.name));
+      if (heic.length > 0) {
+        reasons.push(`不支持 iPhone HEIC 格式，已忽略 ${heic.length} 个，请转为 JPG 后上传`);
+      }
     }
 
-    if (valid.length === 0) return;
-
-    if (tool.multiple) {
-      setFiles((prev) => {
-        const merged = [...prev, ...valid];
-        if (merged.length > tool.maxFiles) {
-          setErr(`最多支持 ${tool.maxFiles} 个文件，已截取前 ${tool.maxFiles} 个`);
+    if (pool.length > 0) {
+      if (!tool.multiple) {
+        setFiles(pool.slice(0, 1));
+      } else {
+        const maxTotalBytes = maxTotalMB * 1024 * 1024;
+        const kept = [...files];
+        let total = files.reduce((s, f) => s + f.size, 0);
+        let dropped = 0;
+        for (const f of pool) {
+          if (kept.length < tool.maxFiles && total + f.size <= maxTotalBytes) {
+            kept.push(f);
+            total += f.size;
+          } else {
+            dropped++;
+          }
         }
-        return merged.slice(0, tool.maxFiles);
-      });
-    } else {
-      setFiles(valid.slice(0, 1));
+        setFiles(kept);
+        if (dropped > 0) {
+          reasons.push(`超出「最多 ${tool.maxFiles} 个 / 总大小 ≤ ${maxTotalMB}MB」限制，已忽略 ${dropped} 个`);
+        }
+      }
     }
 
+    setErr(reasons.join("；"));
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
@@ -152,15 +168,19 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     tickRef.current = setInterval(() => setElapsed((s) => s + 1), 1000);
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(async () => {
-      const r = await fetch(`/api/jobs/${jobId}`);
-      if (!r.ok) return;
-      const d = (await r.json()) as JobState;
-      setJob(d);
-      if (d.status === "done" || d.status === "failed") {
-        if (pollRef.current) clearInterval(pollRef.current);
-        if (tickRef.current) clearInterval(tickRef.current);
-        setSubmitting(false);
-        window.dispatchEvent(new Event("tb:refresh"));
+      try {
+        const r = await fetch(`/api/jobs/${jobId}`);
+        if (!r.ok) return;
+        const d = (await r.json()) as JobState;
+        setJob(d);
+        if (d.status === "done" || d.status === "failed") {
+          if (pollRef.current) clearInterval(pollRef.current);
+          if (tickRef.current) clearInterval(tickRef.current);
+          setSubmitting(false);
+          window.dispatchEvent(new Event("tb:refresh"));
+        }
+      } catch {
+        // 网络抖动时忽略本轮，下一轮继续轮询
       }
     }, 1500);
   }
@@ -476,6 +496,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               <p className="mt-1.5 text-[13px] text-slate-400">
                 {tool.multiple ? `最多 ${tool.maxFiles} 个文件 · ` : ""}
                 单文件不超过 {tool.maxSizeMB}MB
+                {tool.multiple ? ` · 总大小不超过 ${tool.maxTotalMB ?? tool.maxSizeMB}MB` : ""}
               </p>
             </div>
 

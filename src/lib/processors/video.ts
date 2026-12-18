@@ -15,11 +15,14 @@ export async function compressVideo(ctx: ProcessCtx): Promise<void> {
     "-c:v", "libx264",
     "-crf", crf,
     "-preset", "veryfast",
+    // RGB/10bit 源不加此参数会输出 yuv444p/高位深 H.264，微信/手机/浏览器无法解码
+    "-pix_fmt", "yuv420p",
     "-c:a", "aac",
     "-b:a", "128k",
     "-movflags", "+faststart",
     out,
   ]);
+  ensureOutput(out);
 }
 
 export async function extractAudio(ctx: ProcessCtx): Promise<void> {
@@ -32,6 +35,7 @@ export async function extractAudio(ctx: ProcessCtx): Promise<void> {
   } else {
     await runFfmpeg(["-i", f.path, "-vn", "-c:a", "aac", "-b:a", "160k", out]);
   }
+  ensureOutput(out, 1000);
 }
 
 export async function cutAudio(ctx: ProcessCtx): Promise<void> {
@@ -44,16 +48,23 @@ export async function cutAudio(ctx: ProcessCtx): Promise<void> {
   const base = split(f.name);
   const out = path.join(ctx.outputDir, `${base}_剪辑.mp3`);
   await runFfmpeg(["-i", f.path, "-ss", String(start), "-to", String(end), "-c:a", "libmp3lame", "-q:a", "4", out]);
+  ensureOutput(out, 1000);
+}
+
+/** 校验 ffmpeg 产出非空（如 -ss 超出时长会"成功"输出空文件，不能照常扣点） */
+function ensureOutput(out: string, minBytes = 1): void {
+  const size = fs.existsSync(out) ? fs.statSync(out).size : 0;
+  if (size < minBytes) {
+    throw new Error(
+      minBytes > 1
+        ? "处理结果为空，请检查文件与参数（如剪辑范围是否超出音频时长）"
+        : "处理结果为空，源文件可能已损坏"
+    );
+  }
 }
 
 function split(name: string): string {
   const ext = path.extname(name);
   const base = path.basename(name, ext).slice(0, 60) || "file";
   return base;
-}
-
-export function ensureOutputTmp(ctx: ProcessCtx, name: string): string {
-  const p = path.join(ctx.outputDir, name);
-  fs.mkdirSync(ctx.outputDir, { recursive: true });
-  return p;
 }

@@ -69,6 +69,7 @@ export async function compressImages(ctx: ProcessCtx): Promise<void> {
   const maxWidth = clampInt(ctx.params.maxWidth, 16, 20000, 0);
   const format = ["jpg", "webp", "png"].includes(String(ctx.params.format)) ? String(ctx.params.format) : "jpg";
   const entries: { name: string; buffer: Buffer }[] = [];
+  const used = new Set<string>();
   for (const f of ctx.files) {
     const { base } = splitBase(f.name);
     let pipe = sharp(await readImageBuffer(f.path)).rotate();
@@ -82,10 +83,11 @@ export async function compressImages(ctx: ProcessCtx): Promise<void> {
       buf = await pipe.png({ compressionLevel: 9 }).toBuffer();
       ext = "png";
     } else {
-      buf = await pipe.jpeg({ quality, mozjpeg: true }).toBuffer();
+      // 透明图直接转 JPG 会以黑色拍平 alpha，统一垫白底
+      buf = await pipe.flatten({ background: "#ffffff" }).jpeg({ quality, mozjpeg: true }).toBuffer();
       ext = "jpg";
     }
-    entries.push({ name: `${base}_压缩.${ext}`, buffer: buf });
+    entries.push({ name: uniqueName(used, `${base}_压缩.${ext}`), buffer: buf });
   }
   await makeZip(entries, path.join(ctx.outputDir, "压缩打包.zip"));
 }
@@ -101,19 +103,23 @@ export async function watermarkImages(ctx: ProcessCtx): Promise<void> {
   const color = (["white", "black", "red"].includes(String(ctx.params.color)) ? String(ctx.params.color) : "white") as ColorKey;
 
   const entries: { name: string; buffer: Buffer }[] = [];
+  const used = new Set<string>();
   for (const f of ctx.files) {
     const input = await readImageBuffer(f.path);
     const meta = await sharp(input).metadata();
-    const imgW = meta.width ?? 800;
-    const imgH = meta.height ?? 600;
+    // EXIF orientation 5~8 表示画面旋转 90°/270°，rotate() 后画布宽高对调，水印尺寸须按旋转后计算
+    const rotated = (meta.orientation ?? 1) >= 5;
+    const imgW = (rotated ? meta.height : meta.width) ?? 800;
+    const imgH = (rotated ? meta.width : meta.height) ?? 600;
     const wm = buildWatermark(imgW, imgH, { text, position, opacity, fontSize, color });
     const buf = await sharp(input)
       .rotate()
+      .flatten({ background: "#ffffff" })
       .composite([{ input: wm.input, gravity: wm.gravity }])
       .jpeg({ quality: 88 })
       .toBuffer();
     const { base } = splitBase(f.name);
-    entries.push({ name: `${base}_水印.jpg`, buffer: buf });
+    entries.push({ name: uniqueName(used, `${base}_水印.jpg`), buffer: buf });
   }
   await makeZip(entries, path.join(ctx.outputDir, "加水印打包.zip"));
 }
@@ -135,4 +141,20 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
   const n = Math.round(Number(v));
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+/** zip 内重名会静默覆盖丢文件：重名时追加 -2/-3 序号 */
+function uniqueName(used: Set<string>, name: string): string {
+  if (!used.has(name)) {
+    used.add(name);
+    return name;
+  }
+  const { base, ext } = splitBase(name);
+  for (let n = 2; ; n++) {
+    const candidate = `${base}-${n}${ext}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
 }

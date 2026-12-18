@@ -34,6 +34,8 @@ export type ToolDef = {
   multiple: boolean;
   maxFiles: number;
   maxSizeMB: number;
+  /** 批量工具单次提交总大小上限 MB（缺省 = maxSizeMB，即单文件工具行为不变） */
+  maxTotalMB?: number;
   params: ParamDef[];
   enabled: boolean;
   phase: 1 | 2 | 3;
@@ -126,6 +128,7 @@ export const TOOLS: ToolDef[] = [
     multiple: true,
     maxFiles: 20,
     maxSizeMB: 100,
+    maxTotalMB: 300,
     params: [],
     enabled: true,
     phase: 1,
@@ -178,6 +181,7 @@ export const TOOLS: ToolDef[] = [
     multiple: true,
     maxFiles: 50,
     maxSizeMB: 20,
+    maxTotalMB: 150,
     params: [
       {
         key: "page",
@@ -205,6 +209,7 @@ export const TOOLS: ToolDef[] = [
     multiple: true,
     maxFiles: 50,
     maxSizeMB: 20,
+    maxTotalMB: 150,
     params: [
       { key: "quality", label: "画质", type: "range", default: 78, min: 50, max: 95, step: 1 },
       { key: "maxWidth", label: "最长边缩到（px）", type: "number", default: "", placeholder: "留空 = 保持原尺寸", help: "如 1920" },
@@ -235,6 +240,7 @@ export const TOOLS: ToolDef[] = [
     multiple: true,
     maxFiles: 50,
     maxSizeMB: 20,
+    maxTotalMB: 150,
     params: [
       { key: "text", label: "水印文字", type: "text", default: "", placeholder: "如 @你的店铺名", required: true },
       {
@@ -279,6 +285,7 @@ export const TOOLS: ToolDef[] = [
     multiple: true,
     maxFiles: 200,
     maxSizeMB: 20,
+    maxTotalMB: 300,
     params: [
       { key: "prefix", label: "文件名前缀", type: "text", default: "photo", required: true },
       { key: "startNumber", label: "起始序号", type: "number", default: 1, min: 0, step: 1 },
@@ -384,6 +391,9 @@ export const TOOLS: ToolDef[] = [
 export function getTool(id: string): ToolDef | null {
   return TOOLS.find((t) => t.id === id) ?? null;
 }
+
+/** 这些工具需要真正解码图片，而 sharp 预编译包不支持 iPhone HEIC：提交前拦截并给出明确提示 */
+export const HEIC_UNSUPPORTED_TOOLS = new Set(["img2pdf", "image-compress", "image-watermark"]);
 
 /**
  * 网站在线购买开关：当前仅支持闲鱼卡密兑换，设为 true 即恢复套餐购买入口

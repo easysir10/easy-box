@@ -2,8 +2,8 @@ import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { getTool } from "@/lib/pricing";
-import { createJob, getXianyuKeyword, spendPoints, updateJob } from "@/lib/store";
+import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
+import { createJob, creditPoints, getXianyuKeyword, spendPoints, updateJob } from "@/lib/store";
 import { jobUploadDir, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
 
@@ -37,6 +37,21 @@ export async function POST(req: Request) {
     if (f.size > maxBytes) {
       return NextResponse.json({ error: `单个文件不能超过 ${tool.maxSizeMB}MB` }, { status: 400 });
     }
+    if (HEIC_UNSUPPORTED_TOOLS.has(tool.id) && /\.(heic|heif)$/i.test(f.name)) {
+      return NextResponse.json(
+        { error: "暂不支持 iPhone HEIC/HEIF 格式，请先在手机上转换为 JPG 后再上传" },
+        { status: 400 }
+      );
+    }
+  }
+  // 批量工具限制单次总大小，防止大批次把内存打满
+  const maxTotalBytes = (tool.maxTotalMB ?? tool.maxSizeMB) * 1024 * 1024;
+  const totalBytes = files.reduce((s, f) => s + f.size, 0);
+  if (totalBytes > maxTotalBytes) {
+    return NextResponse.json(
+      { error: `单次提交总大小不能超过 ${tool.maxTotalMB ?? tool.maxSizeMB}MB` },
+      { status: 400 }
+    );
   }
 
   // 原子扣点：余额不足或并发扣减时返回 null
@@ -50,27 +65,39 @@ export async function POST(req: Request) {
     );
   }
 
-  const job = await createJob({
-    id: crypto.randomUUID(),
-    userId: user.id,
-    tool: tool.id,
-    params,
-    cost: tool.cost,
-    files: [],
-  });
+  let job;
+  try {
+    job = await createJob({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      tool: tool.id,
+      params,
+      cost: tool.cost,
+      files: [],
+    });
 
-  const dir = jobUploadDir(job.id);
-  fs.mkdirSync(dir, { recursive: true });
-  const saved = [];
-  for (let i = 0; i < files.length; i++) {
-    const stored = `${i}_${sanitizeName(files[i]!.name)}`;
-    const buf = Buffer.from(await files[i]!.arrayBuffer());
-    fs.writeFileSync(path.join(dir, stored), buf);
-    saved.push({ name: stored, size: files[i]!.size });
+    const dir = jobUploadDir(job.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const saved = [];
+    for (let i = 0; i < files.length; i++) {
+      const stored = `${i}_${sanitizeName(files[i]!.name)}`;
+      const buf = Buffer.from(await files[i]!.arrayBuffer());
+      fs.writeFileSync(path.join(dir, stored), buf);
+      saved.push({ name: stored, size: files[i]!.size });
+    }
+    Object.assign(job, { files: saved });
+    await updateJob(job.id, { files: saved });
+
+    enqueueJob(job.id);
+    return NextResponse.json({ jobId: job.id, pointsLeft: balance });
+  } catch (e) {
+    // 扣点已成功，之后任何一步失败都要退点，避免用户点数丢失
+    console.error("submit job failed:", e);
+    try {
+      await creditPoints(user.id, tool.cost, "refund", job?.id);
+    } catch (refundErr) {
+      console.error("refund after failed submit:", refundErr);
+    }
+    return NextResponse.json({ error: "提交失败，本次扣点已退回，请重试" }, { status: 500 });
   }
-  Object.assign(job, { files: saved });
-  await updateJob(job.id, { files: saved });
-
-  enqueueJob(job.id);
-  return NextResponse.json({ jobId: job.id, pointsLeft: balance });
 }
