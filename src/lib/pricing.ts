@@ -53,7 +53,7 @@ export const TOOLS: ToolDef[] = [
     accept: "video/*",
     multiple: false,
     maxFiles: 1,
-    maxSizeMB: 500,
+    maxSizeMB: 300,
     params: [
       {
         key: "level",
@@ -81,7 +81,7 @@ export const TOOLS: ToolDef[] = [
     accept: "video/*,audio/*",
     multiple: false,
     maxFiles: 1,
-    maxSizeMB: 500,
+    maxSizeMB: 300,
     params: [
       {
         key: "format",
@@ -127,7 +127,7 @@ export const TOOLS: ToolDef[] = [
     accept: "video/*,.mkv,.avi,.flv,.webm,.mov,.wmv,.ts,.m4v,.3gp",
     multiple: false,
     maxFiles: 1,
-    maxSizeMB: 500,
+    maxSizeMB: 300,
     params: [],
     enabled: true,
     phase: 1,
@@ -143,7 +143,7 @@ export const TOOLS: ToolDef[] = [
     accept: "video/*,.mkv,.avi,.flv,.webm,.mov,.wmv,.ts,.m4v,.3gp",
     multiple: false,
     maxFiles: 1,
-    maxSizeMB: 500,
+    maxSizeMB: 300,
     params: [
       { key: "start", label: "开始（秒）", type: "number", default: 0, min: 0, step: 1, required: true },
       { key: "end", label: "结束（秒）", type: "number", default: "", placeholder: "如 30", required: true, help: "从第几秒到第几秒" },
@@ -657,7 +657,7 @@ export const TOOLS: ToolDef[] = [
     accept: "video/*,audio/*",
     multiple: false,
     maxFiles: 1,
-    maxSizeMB: 500,
+    maxSizeMB: 300,
     params: [],
     enabled: false,
     phase: 3,

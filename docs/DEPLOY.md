@@ -46,7 +46,7 @@ pm2 start npm --name easy-box -- start
 ## 反向代理 + HTTPS
 
 - 宝塔：新建站点 → 反向代理到 `127.0.0.1:3000` → 申请 SSL 证书。
-- Nginx 手动配置时注意 `client_max_body_size 600m;`（视频上传 500MB 上限）。
+- Nginx 手动配置时注意 `client_max_body_size 600m;`（视频上传 300MB 上限，600m 留出 multipart 开销余量）。
 - 限流与防刷依赖真实客户端 IP：保持 nginx 默认的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`（真实 IP 会追加在 XFF 末段），不要手动覆盖为客户端可伪造的值。
 
 ## 性能与容量
@@ -54,12 +54,12 @@ pm2 start npm --name easy-box -- start
 | 项目 | 默认 | 调整 |
 |---|---|---|
 | 并发任务数 | `JOB_CONCURRENCY=2` | 2核2G 用 2；4核4G 可到 4 |
-| 单文件上限 | 500MB（视频）/ 100MB（PDF）/ 20MB（图片） | `src/lib/pricing.ts` 里 `maxSizeMB` |
+| 单文件上限 | 300MB（视频）/ 100MB（PDF）/ 20MB（图片） | `src/lib/pricing.ts` 里 `maxSizeMB` |
 | 批量文件数 | 20~200 个/次 | 同上 `maxFiles` |
 | 单次总大小 | 批量工具 150~300MB（防大批次打满内存） | 同上 `maxTotalMB` |
 | 结果保留 | 24 小时自动清理 | `src/lib/cleanup.ts` 的 RETAIN_MS |
 
-注意：上传目前经内存缓冲（`formData()`），500MB 视频约需 1GB 空闲内存，2G 内存的机器建议把视频上限降到 300MB（`pricing.ts`）。
+注意：上传目前经内存缓冲（`formData()`），视频约需 1 倍文件大小的空闲内存；2G 内存机器视频上限已默认 300MB（4G 以上机器可在 `pricing.ts` 调回 500MB）。
 
 ## 备份
 
