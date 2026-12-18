@@ -406,6 +406,15 @@ export async function listLedger(userId: number, limit = 20): Promise<LedgerEntr
   return rows.map(toLedger);
 }
 
+/** 查某用户在指定 ref 上某事由的加点数额（如本单发放的首次任务奖励） */
+export async function queryLedgerBonus(userId: number, reason: string, ref: string): Promise<number> {
+  const r = await queryOne<{ delta: number }>(
+    "SELECT delta FROM point_ledger WHERE user_id = ? AND reason = ? AND ref = ? AND delta > 0 ORDER BY id DESC LIMIT 1",
+    [userId, reason, ref]
+  );
+  return r ? Number(r.delta) : 0;
+}
+
 /** 同 IP 时间窗口内的注册数（注册赠送防薅羊毛：超过上限的注册不再送点） */
 export async function countRecentSignupsByIp(ip: string, windowMs: number): Promise<number> {
   const r = await queryOne<{ c: number }>(
@@ -416,7 +425,7 @@ export async function countRecentSignupsByIp(ip: string, windowMs: number): Prom
 }
 
 /** 首次任务成功奖励：每用户只发一次（幂等），返回实发点数；未配置或已发过返回 0 */
-export async function awardFirstTaskBonus(userId: number): Promise<number> {
+export async function awardFirstTaskBonus(userId: number, ref = "first-job"): Promise<number> {
   const bonus = await getTaskBonusPoints();
   if (bonus <= 0) return 0;
   return withTx(async (t) => {
@@ -426,7 +435,7 @@ export async function awardFirstTaskBonus(userId: number): Promise<number> {
       [userId]
     );
     if (existing) return 0;
-    await addPoints(userId, bonus, "task_bonus", "first-job", t);
+    await addPoints(userId, bonus, "task_bonus", ref, t);
     return bonus;
   });
 }

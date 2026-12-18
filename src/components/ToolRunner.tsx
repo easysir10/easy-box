@@ -22,6 +22,7 @@ type JobState = {
   id: string;
   status: "queued" | "processing" | "done" | "failed";
   error?: string;
+  bonus?: number;
   outputs: { name: string; size: number }[];
   expired?: boolean;
 };
@@ -47,6 +48,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const [err, setErr] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [user, setUser] = useState<UserInfo | null | undefined>(undefined);
+  const [taskBonus, setTaskBonus] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -110,8 +112,9 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const loadUser = useCallback(async () => {
     try {
       const r = await fetch("/api/auth/me");
-      const d = (await r.json()) as { user: UserInfo | null };
+      const d = (await r.json()) as { user: UserInfo | null; taskBonus?: number };
       setUser(d.user);
+      if (typeof d.taskBonus === "number") setTaskBonus(d.taskBonus);
     } catch {
       // ignore network error
     }
@@ -692,7 +695,12 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                     <>开始处理（扣 {tool.cost} 点）</>
                   )}
                 </button>
-                <span className="text-[13px] text-slate-400">失败自动退点</span>
+                <span className="text-[13px] text-slate-400">
+                  失败自动退点
+                  {user && taskBonus > 0 && (
+                    <> · 首次任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点</>
+                  )}
+                </span>
               </div>
 
               {err && (
@@ -737,6 +745,11 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           <p className="mt-0.5 text-[13px] text-slate-400">
                             耗时 {elapsed} 秒 · 文件 24 小时内可重复下载
                           </p>
+                          {job.bonus ? (
+                            <p className="mt-1 text-[12.5px] font-medium text-emerald-600">
+                              首次任务奖励 +{job.bonus} 点已自动入账（右上角菜单「点数明细」可查全部流水）
+                            </p>
+                          ) : null}
                         </div>
                         <button
                           type="button"

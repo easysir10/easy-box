@@ -29,7 +29,32 @@ export default function UserStatus() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledger, setLedger] = useState<{ delta: number; balanceAfter: number; reason: string; createdAt: number }[] | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const REASON_LABELS: Record<string, string> = {
+    signup: "注册赠送",
+    task_bonus: "首次任务奖励",
+    redeem: "卡密兑换",
+    spend: "工具消费",
+    refund: "失败退回",
+    purchase: "在线购买",
+    first_purchase_bonus: "首充加送",
+    compensation: "反馈补偿",
+  };
+
+  const openLedger = useCallback(async () => {
+    setLedgerOpen(true);
+    setLedger(null);
+    try {
+      const r = await fetch("/api/auth/ledger");
+      const d = (await r.json()) as { entries?: { delta: number; balanceAfter: number; reason: string; createdAt: number }[] };
+      setLedger(d.entries ?? []);
+    } catch {
+      setLedger([]);
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -58,6 +83,7 @@ export default function UserStatus() {
         setPanelOpen(false);
         setMenuOpen(false);
         setSettingsOpen(false);
+        setLedgerOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -420,6 +446,15 @@ export default function UserStatus() {
               {ONLINE_PURCHASE_ENABLED ? "充值 / 兑换卡密" : "兑换卡密"}
             </Link>
           )}
+          <button
+            onClick={() => {
+              setMenuOpen(false);
+              void openLedger();
+            }}
+            className="block w-full rounded-xl px-3.5 py-2.5 text-left text-[13.5px] text-slate-700 transition hover:bg-slate-50"
+          >
+            点数明细
+          </button>
           <Link
             href="/feedback"
             onClick={() => setMenuOpen(false)}
@@ -519,6 +554,44 @@ export default function UserStatus() {
           </button>
           {pwdMsg && (
             <p className={`mt-2.5 text-[13px] ${pwdMsg.ok ? "text-emerald-600" : "text-red-500"}`}>{pwdMsg.text}</p>
+          )}
+        </div>
+      )}
+
+      {ledgerOpen && (
+        <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-[13px] font-medium text-slate-700">点数明细</p>
+            <button onClick={() => setLedgerOpen(false)} className="text-[12px] text-slate-400 hover:text-slate-600">
+              关闭
+            </button>
+          </div>
+          <p className="mb-3 text-[12px] leading-[1.5] text-slate-400">
+            最近 30 笔点数变动，当前余额 <b className="tabular-nums text-slate-600">{user.points}</b> 点
+          </p>
+          {ledger === null ? (
+            <p className="py-4 text-center text-[12.5px] text-slate-400">加载中…</p>
+          ) : ledger.length === 0 ? (
+            <p className="py-4 text-center text-[12.5px] text-slate-400">还没有点数变动记录</p>
+          ) : (
+            <ul className="max-h-72 space-y-2 overflow-auto pr-1">
+              {ledger.map((e, i) => (
+                <li key={i} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-[12.5px] text-slate-700">{REASON_LABELS[e.reason] ?? e.reason}</p>
+                    <p className="text-[11px] tabular-nums text-slate-400">
+                      {new Date(e.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                      {" · 余额 "}
+                      {e.balanceAfter}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 text-[13px] font-semibold tabular-nums ${e.delta >= 0 ? "text-emerald-600" : "text-red-500"}`}>
+                    {e.delta >= 0 ? "+" : ""}
+                    {e.delta}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
       )}

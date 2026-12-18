@@ -44,8 +44,8 @@ async function runJob(jobId: string) {
       outputs: listOutputFiles(outputDir),
       finishedAt: Date.now(),
     });
-    // 首次任务成功奖励（幂等，每用户只发一次）
-    await awardFirstTaskBonus(job.userId);
+    // 首次任务成功奖励（幂等，每用户只发一次）；ref 记为任务 id，状态接口可回查
+    await awardFirstTaskBonus(job.userId, job.id);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });

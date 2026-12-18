@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { SITE } from "@/lib/site";
 import { formatPrice, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
-import { getSignupBonusPoints, getXianyuKeyword } from "@/lib/store";
+import { getSignupBonusPoints, getTaskBonusPoints, getXianyuKeyword } from "@/lib/store";
 import ToolGrid from "@/components/ToolGrid";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +10,7 @@ export default async function Home() {
   const active = TOOLS.filter((t) => t.enabled);
   const future = TOOLS.filter((t) => !t.enabled);
   const signupBonus = await getSignupBonusPoints();
+  const taskBonus = await getTaskBonusPoints();
   const keyword = await getXianyuKeyword();
 
   return (
@@ -32,7 +33,12 @@ export default async function Home() {
             </h1>
             <p className="mt-3 max-w-2xl text-[15px] leading-[1.7] text-slate-500">
               {SITE.description}。注册即送 <b className="text-sky-600">{signupBonus}</b>{" "}
-              点；闲鱼购买的卡密无需注册，输入卡密即可直接使用。处理完成 24 小时后自动清理，失败自动退点。
+              点{taskBonus > 0 ? (
+                <>
+                  ，首次任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点
+                </>
+              ) : null}
+              ；闲鱼购买的卡密无需注册，输入卡密即可直接使用。处理完成 24 小时后自动清理，失败自动退点。
             </p>
           </div>
           <div className="flex shrink-0 flex-col items-start gap-3 self-start lg:items-end lg:self-auto">
