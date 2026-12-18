@@ -378,7 +378,7 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
   const byCard = (s.channels ?? []).find((c) => c.channel === "smoke-channel");
   check(
     "channel attribution: ref signups",
-    !!byRef && byRef.users >= 1 && byRef.paidOrders >= 1 && byRef.revenueCents >= 990,
+    !!byRef && byRef.users >= 1 && (!purchaseEnabled || (byRef.paidOrders >= 1 && byRef.revenueCents >= 990)),
     `users=${byRef?.users} paid=${byRef?.paidOrders} revenue=${byRef?.revenueCents}`
   );
   check("channel attribution: card redeems", !!byCard && byCard.cardsRedeemed >= 1, `redeemed=${byCard?.cardsRedeemed}`);

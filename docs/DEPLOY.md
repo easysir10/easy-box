@@ -46,6 +46,7 @@ pm2 start npm --name easy-box -- start
 
 - 宝塔：新建站点 → 反向代理到 `127.0.0.1:3000` → 申请 SSL 证书。
 - Nginx 手动配置时注意 `client_max_body_size 600m;`（视频上传 500MB 上限）。
+- 限流与防刷依赖真实客户端 IP：保持 nginx 默认的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`（真实 IP 会追加在 XFF 末段），不要手动覆盖为客户端可伪造的值。
 
 ## 性能与容量
 
@@ -54,6 +55,7 @@ pm2 start npm --name easy-box -- start
 | 并发任务数 | `JOB_CONCURRENCY=2` | 2核2G 用 2；4核4G 可到 4 |
 | 单文件上限 | 500MB（视频）/ 100MB（PDF）/ 20MB（图片） | `src/lib/pricing.ts` 里 `maxSizeMB` |
 | 批量文件数 | 20~200 个/次 | 同上 `maxFiles` |
+| 单次总大小 | 批量工具 150~300MB（防大批次打满内存） | 同上 `maxTotalMB` |
 | 结果保留 | 24 小时自动清理 | `src/lib/cleanup.ts` 的 RETAIN_MS |
 
 注意：上传目前经内存缓冲（`formData()`），500MB 视频约需 1GB 空闲内存，2G 内存的机器建议把视频上限降到 300MB（`pricing.ts`）。
@@ -68,6 +70,7 @@ pm2 start npm --name easy-box -- start
 
 ## 常见问题
 
+- **监控探活**：`GET /api/health` 返回 `{"ok":true}`（会顺带检查数据库连通性，数据库异常时返回 503），可配置到宝塔监控 / UptimeRobot 等工具。
 - **水印中文变方块**：系统缺中文字体，装 `fonts-noto-cjk`。
 - **大视频提交后无响应**：检查反代 `client_max_body_size` 和内存。
 - **启动报数据库连接失败**：检查 `MYSQL_*` 环境变量与数据库白名单；首次启动会自动建表，无需手动导入。

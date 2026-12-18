@@ -69,6 +69,7 @@ npm run build && npm start   # http://localhost:3000
 | `ALIYUN_SMS_SIGN_NAME` / `ALIYUN_SMS_TEMPLATE_CODE` | 空 | 号码认证服务的赠送签名与赠送模板（如 100001，模板需含 `${code}` 与 `${min}` 变量） |
 | `JOB_CONCURRENCY` | `2` | 同时处理的任务数（2核2G 用 2，4核4G 可到 4） |
 | `NEXT_PUBLIC_SITE_NAME` | `EasyBox` | 站点显示名称（邮箱验证码邮件标题/发信人昵称也用它） |
+| `NEXT_PUBLIC_SITE_URL` | `http://localhost:3000` | 站点对外地址（robots.txt / sitemap.xml 用），部署时改为正式域名 |
 | `FFMPEG_PATH` | 内置 ffmpeg-static | 可选手动指定 ffmpeg 路径 |
 
 ## 项目结构
