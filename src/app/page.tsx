@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { SITE } from "@/lib/site";
 import { formatPrice, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
-import { getSignupBonusPoints } from "@/lib/store";
+import { getSignupBonusPoints, getXianyuKeyword } from "@/lib/store";
 import ToolGrid from "@/components/ToolGrid";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +10,7 @@ export default async function Home() {
   const active = TOOLS.filter((t) => t.enabled);
   const future = TOOLS.filter((t) => !t.enabled);
   const signupBonus = await getSignupBonusPoints();
+  const keyword = await getXianyuKeyword();
 
   return (
     <div className="space-y-14">
@@ -58,10 +59,10 @@ export default async function Home() {
             { step: "01", title: "注册账号", desc: `注册即送 ${signupBonus} 点；已购卡密可免注册，输卡密直接用` },
             {
               step: "02",
-              title: ONLINE_PURCHASE_ENABLED ? "充值点数" : "兑换卡密",
+              title: ONLINE_PURCHASE_ENABLED ? "充值点数" : "购买 / 兑换卡密",
               desc: ONLINE_PURCHASE_ENABLED
                 ? "网站在线购买，或兑换闲鱼购买的卡密"
-                : "闲鱼拍下自动发货，到充值页输入卡密到账",
+                : `闲鱼搜索「${keyword || SITE.name + "卡密"}」拍下自动发货，到充值页输入卡密秒到账`,
             },
             { step: "03", title: "选择使用", desc: "上传文件按次扣点，失败自动退回" },
           ].map((item) => (
@@ -89,60 +90,84 @@ export default async function Home() {
         <ToolGrid tools={active} filterable />
       </section>
 
-      {/* Points Packages */}
-      {ONLINE_PURCHASE_ENABLED && (
-        <section className="space-y-5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
-              点数套餐
-            </h2>
-            <span className="text-[13px] text-slate-400">全站工具通用 · 点数长期有效</span>
-          </div>
+      {/* Points Packages：面值与闲鱼卡密一一对应，无论是否开在线购买都展示具体信息 */}
+      <section className="space-y-5">
+        <div className="flex items-baseline justify-between">
+          <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
+            点数套餐
+          </h2>
+          <span className="text-[13px] text-slate-400">
+            {ONLINE_PURCHASE_ENABLED
+              ? "全站工具通用 · 点数长期有效"
+              : "面值与闲鱼卡密一一对应 · 兑换后长期有效"}
+          </span>
+        </div>
 
-          <div className="grid gap-5 sm:grid-cols-3">
-            {POINTS_PACKAGES.map((pkg) => (
-              <div
-                key={pkg.id}
-                className={`rounded-2xl border p-6 ${
-                  pkg.recommended
-                    ? "border-sky-300 bg-sky-50/40"
-                    : "border-slate-200/80 bg-white"
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-[16px] font-semibold text-slate-900">{pkg.name}</h3>
-                    {pkg.recommended && (
-                      <span className="rounded-md bg-sky-500 px-2 py-0.5 text-[11.5px] font-medium text-white">
-                        推荐
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[12.5px] text-slate-400">{pkg.perPoint}</span>
+        <div className="grid gap-5 sm:grid-cols-3">
+          {POINTS_PACKAGES.map((pkg) => (
+            <div
+              key={pkg.id}
+              className={`rounded-2xl border p-6 ${
+                pkg.recommended
+                  ? "border-sky-300 bg-sky-50/40"
+                  : "border-slate-200/80 bg-white"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-[16px] font-semibold text-slate-900">{pkg.name}</h3>
+                  {pkg.recommended && (
+                    <span className="rounded-md bg-sky-500 px-2 py-0.5 text-[11.5px] font-medium text-white">
+                      推荐
+                    </span>
+                  )}
                 </div>
-                <div className="mt-4 flex items-baseline gap-1.5">
-                  <span className="text-[32px] font-bold leading-none tracking-[-0.03em] tabular-nums text-slate-900">
-                    {pkg.points}
-                  </span>
-                  <span className="text-[14px] text-slate-500">点</span>
-                  <span className="ml-auto rounded-lg bg-slate-100/90 px-2.5 py-1 text-[13px] font-medium text-slate-700">
-                    {formatPrice(pkg.priceCents)}
-                  </span>
-                </div>
-                <p className="mt-3.5 text-[13.5px] leading-[1.6] text-slate-500">
-                  {pkg.tagline}
-                </p>
-                <Link
-                  href="/recharge"
-                  className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-500 text-[13.5px] font-semibold text-white transition hover:bg-sky-600"
-                >
-                  立即购买
-                </Link>
+                <span className="text-[12.5px] text-slate-400">{pkg.perPoint}</span>
               </div>
-            ))}
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-[32px] font-bold leading-none tracking-[-0.03em] tabular-nums text-slate-900">
+                  {pkg.points}
+                </span>
+                <span className="text-[14px] text-slate-500">点</span>
+                <span className="ml-auto rounded-lg bg-slate-100/90 px-2.5 py-1 text-[13px] font-medium text-slate-700">
+                  {formatPrice(pkg.priceCents)}
+                </span>
+              </div>
+              <p className="mt-3.5 text-[13.5px] leading-[1.6] text-slate-500">
+                {pkg.tagline}
+              </p>
+              <Link
+                href="/recharge"
+                className="mt-5 inline-flex h-10 w-full items-center justify-center rounded-xl bg-sky-500 text-[13.5px] font-semibold text-white transition hover:bg-sky-600"
+              >
+                {ONLINE_PURCHASE_ENABLED ? "立即购买" : "凭卡密兑换"}
+              </Link>
+            </div>
+          ))}
+        </div>
+
+        {!ONLINE_PURCHASE_ENABLED && (
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-sky-200/70 bg-sky-50/50 px-5 py-4 text-[13.5px] text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+            <p className="leading-[1.6]">
+              购买方式：闲鱼搜索「<b className="text-sky-700">{keyword || `${SITE.name}卡密`}</b>
+              」拍下自动发货 → 复制卡密 →{" "}
+              <Link href="/recharge" className="font-medium text-sky-600 hover:underline">
+                充值页
+              </Link>{" "}
+              粘贴即到账，<b>无需注册</b>。视频类工具每次 2 点，PDF / 图片类 1 点起。
+            </p>
+            <Link
+              href="/recharge"
+              className="inline-flex h-9 shrink-0 items-center self-start gap-1.5 rounded-lg bg-sky-500 px-4 text-[13px] font-semibold text-white transition hover:bg-sky-600 sm:self-auto"
+            >
+              去兑换卡密
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5">
+                <path d="M5 12h14m-6-6 6 6-6 6" />
+              </svg>
+            </Link>
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Coming Soon */}
       {future.length > 0 && (
