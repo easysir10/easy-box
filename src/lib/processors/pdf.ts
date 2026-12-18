@@ -3,6 +3,7 @@ import path from "path";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { makeZip, splitBase } from "../files";
+import { buildWatermark, FONT_FAMILY, textWidth } from "./images";
 import type { ProcessCtx } from "./index";
 
 async function loadPdf(p: string): Promise<PDFDocument> {
@@ -107,4 +108,57 @@ export function parseRanges(input: string, pageCount: number): number[] {
     }
   }
   return out;
+}
+
+/** PDF 加页码 / 文字水印：水印复用 SVG 引擎（系统字体，支持中文），渲染成 PNG 叠加到每页 */
+export async function stampPdf(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0];
+  const src = await loadPdf(f.path);
+  const mode = String(ctx.params.mode) === "watermark" ? "watermark" : "pagenum";
+  const fontSize = Math.max(12, Math.min(120, Math.round(Number(ctx.params.fontSize) || 36)));
+  const opacity = Math.max(10, Math.min(100, Math.round(Number(ctx.params.opacity) || 30))) / 100;
+  const text = String(ctx.params.text ?? "").trim();
+  const position = String(ctx.params.position) === "center" || String(ctx.params.position) === "bottom-right"
+    ? String(ctx.params.position)
+    : "tile";
+  if (mode === "watermark" && !text) throw new Error("水印文字不能为空");
+
+  const pages = src.getPages();
+  const { base } = splitBase(f.name);
+  for (const [i, page] of pages.entries()) {
+    const pw = page.getWidth();
+    const ph = page.getHeight();
+    let overlay: Buffer;
+    let place: { x: number; y: number; width: number; height: number };
+    if (mode === "pagenum") {
+      const label = `${i + 1} / ${pages.length}`;
+      const svg =
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(pw)}" height="${Math.ceil(ph)}">` +
+        `<text x="${pw / 2}" y="${ph - fontSize * 0.8}" text-anchor="middle" font-family="${FONT_FAMILY}" ` +
+        `font-size="${fontSize}" fill="#475569" fill-opacity="0.85">${label}</text></svg>`;
+      overlay = await sharp(Buffer.from(svg)).png().toBuffer();
+      place = { x: 0, y: 0, width: pw, height: ph };
+    } else {
+      const wm = buildWatermark(pw, ph, {
+        text,
+        position: position as "tile" | "center" | "bottom-right",
+        opacity,
+        fontSize,
+        fill: "#64748b",
+      });
+      overlay = await sharp(wm.input).png().toBuffer();
+      if (wm.gravity) {
+        // sharp gravity 与 PDF 坐标系换算：PDF 原点在左下角
+        const x = wm.gravity === "south east" ? pw - wm.width : (pw - wm.width) / 2;
+        const y = wm.gravity === "south east" || wm.gravity === "south" ? 0 : (ph - wm.height) / 2;
+        place = { x, y, width: wm.width, height: wm.height };
+      } else {
+        place = { x: 0, y: 0, width: wm.width, height: wm.height };
+      }
+    }
+    const embed = await src.embedPng(overlay);
+    page.drawImage(embed, place);
+  }
+  const out = mode === "watermark" ? `${base}_水印.pdf` : `${base}_页码.pdf`;
+  await fs.promises.writeFile(path.join(ctx.outputDir, out), await src.save());
 }

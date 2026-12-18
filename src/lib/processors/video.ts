@@ -63,6 +63,108 @@ function ensureOutput(out: string, minBytes = 1): void {
   }
 }
 
+export async function convertVideo(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0];
+  const base = split(f.name);
+  const out = path.join(ctx.outputDir, `${base}.mp4`);
+  await runFfmpeg([
+    "-i", f.path,
+    "-c:v", "libx264",
+    "-crf", "18",
+    "-preset", "veryfast",
+    "-pix_fmt", "yuv420p",
+    "-c:a", "aac",
+    "-b:a", "192k",
+    "-movflags", "+faststart",
+    out,
+  ]);
+  ensureOutput(out);
+}
+
+export async function cutVideo(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0];
+  const start = Math.max(0, Number(ctx.params.start) || 0);
+  const end = Number(ctx.params.end);
+  if (!Number.isFinite(end) || end <= start) {
+    throw new Error("结束时间必须大于开始时间");
+  }
+  const duration = end - start;
+  const base = split(f.name);
+  const out = path.join(ctx.outputDir, `${base}_片段.mp4`);
+  await runFfmpeg([
+    "-ss", String(start),
+    "-i", f.path,
+    "-t", String(duration),
+    "-c:v", "libx264",
+    "-crf", "20",
+    "-preset", "veryfast",
+    "-pix_fmt", "yuv420p",
+    "-c:a", "aac",
+    "-b:a", "128k",
+    "-movflags", "+faststart",
+    out,
+  ]);
+  ensureOutput(out);
+}
+
+const VIDEO_EXTS = /\.(mp4|mov|mkv|avi|webm|flv|wmv|ts|m4v|3gp|mpg|mpeg)$/i;
+const IMAGE_EXTS = /\.(jpe?g|png|webp|bmp|gif|tiff?|avif)$/i;
+
+/** GIF 制作：单个视频 → 视频转 GIF；多张图片 → 按顺序合成 GIF */
+export async function makeGif(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0];
+  const fps = clampNum(ctx.params.fps, 5, 24, 12);
+  const width = clampNum(ctx.params.width, 100, 1080, 480);
+  const vf = `fps=${fps},scale=${width}:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse`;
+  const out = path.join(ctx.outputDir, `${split(f.name)}.gif`);
+
+  if (ctx.files.length === 1 && VIDEO_EXTS.test(f.name)) {
+    await runFfmpeg(["-i", f.path, "-vf", vf, "-loop", "0", out]);
+    ensureOutput(out);
+    return;
+  }
+
+  const imgs = ctx.files.filter((x) => IMAGE_EXTS.test(x.name));
+  if (imgs.length >= 2 && imgs.length === ctx.files.length) {
+    const listPath = path.join(ctx.outputDir, "concat.txt");
+    const dur = (1 / fps).toFixed(3);
+    const lines: string[] = [];
+    for (const img of imgs) {
+      lines.push(`file '${path.resolve(img.path).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`);
+      lines.push(`duration ${dur}`);
+    }
+    // concat demuxer 要求最后一个 file 重复出现一次，末帧时长才生效
+    lines.push(`file '${path.resolve(imgs[imgs.length - 1]!.path).replace(/\\/g, "/").replace(/'/g, "'\\''")}'`);
+    fs.writeFileSync(listPath, lines.join("\n"));
+    await runFfmpeg(["-f", "concat", "-safe", "0", "-i", listPath, "-vf", vf, "-loop", "0", out]);
+    ensureOutput(out);
+    return;
+  }
+
+  throw new Error("请上传 1 个视频，或至少 2 张图片（不能混传）");
+}
+
+export async function convertAudio(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0];
+  const format = ["mp3", "m4a", "wav"].includes(String(ctx.params.format)) ? String(ctx.params.format) : "mp3";
+  const base = split(f.name);
+  const out = path.join(ctx.outputDir, `${base}.${format}`);
+  const codecArgs =
+    format === "mp3"
+      ? ["-c:a", "libmp3lame", "-q:a", "3"]
+      : format === "m4a"
+        ? ["-c:a", "aac", "-b:a", "192k"]
+        : ["-c:a", "pcm_s16le"];
+  await runFfmpeg(["-i", f.path, "-vn", ...codecArgs, out]);
+  ensureOutput(out, 1000);
+}
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = Math.round(Number(v));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function split(name: string): string {
   const ext = path.extname(name);
   const base = path.basename(name, ext).slice(0, 60) || "file";

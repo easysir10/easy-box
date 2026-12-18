@@ -2,17 +2,27 @@
 
 用户账号制 + 点数计费的在线工具箱：注册送免费点数 → 在线购买（模拟支付，可接真实渠道）或闲鱼卡密充值 → 按次使用工具。
 
-## 一期已内置工具（9 个）
+## 一期已内置工具（19 个）
 
 | 工具 | 扣点 | 后端 |
 |---|---|---|
 | 视频压缩 | 2 | ffmpeg (H.264/AAC) |
+| 视频格式转换（mov/mkv/avi→MP4） | 2 | ffmpeg |
+| 视频片段截取 | 2 | ffmpeg |
+| GIF 制作（视频/图片合成） | 2 | ffmpeg (palettegen) |
 | 视频提取音频 | 1 | ffmpeg |
 | 音频剪辑 | 1 | ffmpeg |
+| 音频格式转换（flac/wav→MP3/M4A/WAV） | 1 | ffmpeg |
 | PDF 合并 | 1 | pdf-lib |
 | PDF 拆分/提取页 | 1 | pdf-lib |
 | 图片转 PDF | 1 | pdf-lib + sharp |
+| PDF 加页码 / 水印 | 1 | pdf-lib + sharp (SVG) |
 | 图片批量压缩 | 2 | sharp |
+| 图片压到指定大小（报名照 KB 限制） | 2 | sharp 质量迭代 |
+| 图片批量改尺寸 | 1 | sharp |
+| 图片拼接长图 | 1 | sharp |
+| 长图切割 / 九宫格 | 1 | sharp |
+| 图片格式转换（HEIC/WebP/AVIF→JPG） | 1 | sharp (+ libheif) |
 | 图片批量加水印 | 2 | sharp (SVG 水印) |
 | 图片批量改名 | 1 | JSZip |
 

@@ -1,7 +1,7 @@
 FROM node:22-slim
 
-# 中文字体：水印用
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+# 中文字体：水印用；libheif：HEIC（iPhone 照片）解码
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk libheif-examples \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

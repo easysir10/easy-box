@@ -315,11 +315,127 @@ let audioRan = false;
   }
 }
 
-// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1)）----------
+// ---------- 10b. P0 新工具：视频转换/截取/GIF/音频转换/图片五件套/PDF 页码 ----------
+// 素材由 ffmpeg 生成；本机无法执行 ffmpeg 时整组记 SKIP
+let p0Spent = 0;
+{
+  const ffmpegMod = await import("ffmpeg-static");
+  const ffmpeg = (ffmpegMod.default ?? ffmpegMod) || "ffmpeg";
+  const mk = (args) => {
+    const gen = spawnSync(ffmpeg, ["-hide_banner", "-loglevel", "error", "-y", ...args]);
+    return gen.status === 0;
+  };
+  const ok =
+    audioRan &&
+    mk(["-f", "lavfi", "-i", "testsrc2=d=2:s=160x120:r=10", "-c:v", "mpeg4", "-q:v", "5", path.join(tmp, "clip.avi")]) &&
+    mk(["-f", "lavfi", "-i", "testsrc2=d=2:s=160x120:r=10", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(tmp, "clip.mp4")]) &&
+    mk(["-f", "lavfi", "-i", "testsrc2=d=1:s=300x300:r=10", "-frames:v", "1", path.join(tmp, "img.png")]) &&
+    mk(["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "pcm_s16le", path.join(tmp, "tone.wav")]);
+  if (!ok) {
+    console.log("SKIP  p0 tools（本机无法执行 ffmpeg：生成素材失败）");
+  } else {
+    fs.copyFileSync(path.join(tmp, "img.png"), path.join(tmp, "img2.png"));
+    const dl = async (job) => {
+      const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+      return Buffer.from(await r.arrayBuffer());
+    };
+    const isMp4 = (b) => b.subarray(4, 8).toString() === "ftyp";
+    const isJpg = (b) => b[0] === 0xff && b[1] === 0xd8;
+    const isZip = (b) => b[0] === 0x50 && b[1] === 0x4b;
+
+    {
+      const { job } = await submitAndWait("video-convert", [new File([fs.readFileSync(path.join(tmp, "clip.avi"))], "clip.avi")]);
+      check("p0 video-convert done", job.status === "done", job.error || "");
+      if (job.status === "done") check("p0 video-convert mp4", isMp4(await dl(job)));
+      p0Spent += 2;
+    }
+    {
+      const { job } = await submitAndWait("video-cut", [new File([fs.readFileSync(path.join(tmp, "clip.mp4"))], "clip.mp4")], { start: 0, end: 1 });
+      check("p0 video-cut done", job.status === "done", job.error || "");
+      if (job.status === "done") check("p0 video-cut mp4", isMp4(await dl(job)));
+      p0Spent += 2;
+    }
+    {
+      const { job } = await submitAndWait("gif-maker", [new File([fs.readFileSync(path.join(tmp, "clip.mp4"))], "clip.mp4")], { fps: 10, width: 160 });
+      check("p0 gif-maker done", job.status === "done", job.error || "");
+      if (job.status === "done") {
+        const b = await dl(job);
+        check("p0 gif bytes", b.subarray(0, 4).toString() === "GIF8", `${b.length}B`);
+      }
+      p0Spent += 2;
+    }
+    {
+      const { job } = await submitAndWait("audio-convert", [new File([fs.readFileSync(path.join(tmp, "tone.wav"))], "tone.wav")], { format: "m4a" });
+      check("p0 audio-convert done", job.status === "done", job.error || "");
+      p0Spent += 1;
+    }
+    {
+      const { job } = await submitAndWait("image-convert", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { format: "jpg" });
+      check("p0 image-convert done", job.status === "done", job.error || "");
+      if (job.status === "done") {
+        const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+        const b = Buffer.from(await r.arrayBuffer());
+        check("p0 image-convert zip", isZip(b), `${b.length}B`);
+        const JSZip = (await import("jszip")).default;
+        const zip = await JSZip.loadAsync(b);
+        const innerName = Object.keys(zip.files)[0];
+        const inner = await zip.files[innerName].async("nodebuffer");
+        check("p0 image-convert jpg", isJpg(inner), `${innerName} ${inner.length}B`);
+      }
+      p0Spent += 1;
+    }
+    {
+      const { job } = await submitAndWait("image-shrink", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { targetKB: 30 });
+      check("p0 image-shrink done", job.status === "done", job.error || "");
+      if (job.status === "done") {
+        const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+        const b = Buffer.from(await r.arrayBuffer());
+        check("p0 image-shrink <=30KB zip", isZip(b) && b.length <= 30 * 1024 + 256, `${b.length}B`);
+      }
+      p0Spent += 2;
+    }
+    {
+      const { job } = await submitAndWait("image-resize", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { width: 100, height: 100, fit: "cover", format: "jpg" });
+      check("p0 image-resize done", job.status === "done", job.error || "");
+      if (job.status === "done") check("p0 image-resize zip", isZip(await dl(job)));
+      p0Spent += 1;
+    }
+    {
+      const { job } = await submitAndWait(
+        "image-merge",
+        [new File([fs.readFileSync(path.join(tmp, "img.png"))], "a.png"), new File([fs.readFileSync(path.join(tmp, "img2.png"))], "b.png")],
+        { direction: "vertical", gap: 0 }
+      );
+      check("p0 image-merge done", job.status === "done", job.error || "");
+      if (job.status === "done") check("p0 image-merge jpg", isJpg(await dl(job)));
+      p0Spent += 1;
+    }
+    {
+      const { job } = await submitAndWait("image-split", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { mode: "count", count: 3 });
+      check("p0 image-split done", job.status === "done", job.error || "");
+      if (job.status === "done") check("p0 image-split zip", isZip(await dl(job)));
+      p0Spent += 1;
+    }
+    {
+      const { PDFDocument } = await import("pdf-lib");
+      const pd = await PDFDocument.create();
+      pd.addPage([300, 400]);
+      const { job } = await submitAndWait("pdf-stamp", [new File([await pd.save()], "doc.pdf")], { mode: "pagenum", fontSize: 24 });
+      check("p0 pdf-stamp done", job.status === "done", job.error || "");
+      if (job.status === "done") {
+        const b = await dl(job);
+        check("p0 pdf-stamp pdf", b.subarray(0, 4).toString() === "%PDF" && b.length > 400, `${b.length}B`);
+      }
+      p0Spent += 1;
+    }
+  }
+}
+
+// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1) - P0 新工具消耗）----------
 {
   const points = await userPoints();
   // 首次任务成功奖励在第一个任务完成时发放（每用户一次，注册响应里的 taskBonus 即本次可得额度）
-  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0);
+  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0) - p0Spent;
   check("points deducted correctly", points === expected, `points=${points} expected=${expected}`);
 }
 

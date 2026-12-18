@@ -147,6 +147,92 @@ export default function ToolIcon({
           <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
         </svg>
       );
+    case "video-convert":
+      return (
+        <svg {...props}>
+          <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
+          <path d="M21 3v5h-5" />
+          <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+          <path d="M3 21v-5h5" />
+        </svg>
+      );
+    case "video-cut":
+      return (
+        <svg {...props}>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <path d="M7 4v16" />
+          <path d="M17 4v16" />
+          <path d="M3 9h4" />
+          <path d="M3 15h4" />
+          <path d="M17 9h4" />
+          <path d="M17 15h4" />
+        </svg>
+      );
+    case "gif-maker":
+      return (
+        <svg {...props}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="m10 9 5 3-5 3z" />
+        </svg>
+      );
+    case "audio-convert":
+      return (
+        <svg {...props}>
+          <path d="M3 18v-4a9 9 0 0 1 18 0v4" />
+          <rect x="3" y="14" width="4" height="6" rx="2" />
+          <rect x="17" y="14" width="4" height="6" rx="2" />
+        </svg>
+      );
+    case "image-convert":
+      return (
+        <svg {...props}>
+          <rect x="8" y="8" width="12" height="12" rx="2" />
+          <path d="M4 16V4a2 2 0 0 1 2-2h12" />
+          <path d="m11 15 2-3 2 2 2-3" />
+        </svg>
+      );
+    case "image-shrink":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="5" />
+          <circle cx="12" cy="12" r="1" />
+        </svg>
+      );
+    case "image-resize":
+      return (
+        <svg {...props}>
+          <path d="M15 3h6v6" />
+          <path d="M9 21H3v-6" />
+          <path d="m21 3-7 7" />
+          <path d="m3 21 7-7" />
+        </svg>
+      );
+    case "image-merge":
+      return (
+        <svg {...props}>
+          <path d="m12 3 8 4.5-8 4.5L4 7.5z" />
+          <path d="m4 12.5 8 4.5 8-4.5" />
+          <path d="m4 17 8 4.5 8-4.5" />
+        </svg>
+      );
+    case "image-split":
+      return (
+        <svg {...props}>
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M12 3v18" />
+          <path d="M3 12h18" />
+        </svg>
+      );
+    case "pdf-stamp":
+      return (
+        <svg {...props}>
+          <path d="M4 9h16" />
+          <path d="M4 15h16" />
+          <path d="M10 3 8 21" />
+          <path d="M16 3l-2 18" />
+        </svg>
+      );
     case "pdf2word":
       return (
         <svg {...props}>

@@ -1,6 +1,6 @@
-import { compressVideo, cutAudio, extractAudio } from "./video";
-import { compressImages, renameImages, watermarkImages } from "./images";
-import { imagesToPdf, mergePdfs, splitPdf } from "./pdf";
+import { compressVideo, convertAudio, convertVideo, cutAudio, cutVideo, extractAudio, makeGif } from "./video";
+import { compressImages, convertImages, mergeImages, renameImages, resizeImages, shrinkToSize, splitImage, watermarkImages } from "./images";
+import { imagesToPdf, mergePdfs, splitPdf, stampPdf } from "./pdf";
 
 export type ProcessCtx = {
   inputDir: string;
@@ -13,14 +13,24 @@ export async function processTool(toolId: string, ctx: ProcessCtx): Promise<void
   switch (toolId) {
     case "video-compress":
       return compressVideo(ctx);
+    case "video-convert":
+      return convertVideo(ctx);
+    case "video-cut":
+      return cutVideo(ctx);
+    case "gif-maker":
+      return makeGif(ctx);
     case "audio-extract":
       return extractAudio(ctx);
     case "audio-cut":
       return cutAudio(ctx);
+    case "audio-convert":
+      return convertAudio(ctx);
     case "pdf-merge":
       return mergePdfs(ctx);
     case "pdf-split":
       return splitPdf(ctx);
+    case "pdf-stamp":
+      return stampPdf(ctx);
     case "img2pdf":
       return imagesToPdf(ctx);
     case "image-compress":
@@ -29,6 +39,16 @@ export async function processTool(toolId: string, ctx: ProcessCtx): Promise<void
       return watermarkImages(ctx);
     case "image-rename":
       return renameImages(ctx);
+    case "image-convert":
+      return convertImages(ctx);
+    case "image-shrink":
+      return shrinkToSize(ctx);
+    case "image-resize":
+      return resizeImages(ctx);
+    case "image-merge":
+      return mergeImages(ctx);
+    case "image-split":
+      return splitImage(ctx);
     default:
       throw new Error(`未知工具：${toolId}`);
   }
