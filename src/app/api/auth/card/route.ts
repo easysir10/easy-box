@@ -2,6 +2,10 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { clientIp, currentUser, makeSessionToken, publicUser, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
 import { findCardByKey, findUserById, isGuestUsername, redeemCard, redeemCardForNewGuest } from "@/lib/store";
+import { rateLimit } from "@/lib/rateLimit";
+
+/** 卡密兑换限流：同 IP 每小时 30 次，防高频探测卡密/打挂数据库 */
+const CARD_REDEEM_MAX_PER_HOUR = 30;
 
 /**
  * 闲鱼购买的卡密在此兑换。
@@ -10,6 +14,11 @@ import { findCardByKey, findUserById, isGuestUsername, redeemCard, redeemCardFor
  * 凭卡密找回该账号（换设备 / 清除浏览器缓存后仍可用卡密回到自己的点数）。
  */
 export async function POST(req: Request) {
+  const ipLimit = rateLimit(`card:${clientIp(req)}`, CARD_REDEEM_MAX_PER_HOUR, 3600 * 1000);
+  if (!ipLimit.ok) {
+    return NextResponse.json({ error: "操作过于频繁，请稍后再试", retryAfter: ipLimit.retryAfter }, { status: 429 });
+  }
+
   const body = await req.json().catch(() => ({} as { key?: string }));
   const key = typeof body.key === "string" ? body.key.trim() : "";
   if (!key) return NextResponse.json({ error: "请输入卡密" }, { status: 400 });

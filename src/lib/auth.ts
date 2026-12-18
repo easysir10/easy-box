@@ -84,10 +84,14 @@ function maskIdentity(username: string): string {
   return username;
 }
 
-/** 客户端真实 IP：反代场景取 X-Forwarded-For 首段 */
+/** 客户端真实 IP：取 X-Forwarded-For 末段（自有反代 proxy_add_x_forwarded_for 追加的真实来源），
+ *  首段可被客户端伪造，不能用于限流；反代必须把真实 IP 追加到 XFF（nginx 默认行为即如此） */
 export function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0]!.trim().slice(0, 64);
+  if (xff) {
+    const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1]!.slice(0, 64);
+  }
   return (req.headers.get("x-real-ip") ?? "").trim().slice(0, 64);
 }
 

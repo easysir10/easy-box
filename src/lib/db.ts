@@ -13,6 +13,9 @@ export function dbConfig() {
     database: process.env.MYSQL_DATABASE || "easy_box",
     charset: "utf8mb4",
     connectionLimit: 10,
+    // MySQL 8 默认 caching_sha2_password 在非 TLS 连接下需要 RSA 公钥检索，
+    // mysql2 默认禁用会导致启动直接失败；自托管场景（本机/同机 Docker/宝塔同机）可接受
+    allowPublicKeyRetrieval: true,
   };
 }
 
