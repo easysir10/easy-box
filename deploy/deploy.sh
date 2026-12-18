@@ -63,7 +63,8 @@ main() {
   log "target image: $IMAGE"
 
   # 1. 拉新镜像（失败直接退出，线上容器未动）
-  APP_IMAGE="$IMAGE" docker compose pull app
+  export APP_IMAGE="$IMAGE"
+  docker compose pull app
 
   # 2. 确保 MySQL 运行且健康（首次部署时初始化）
   docker compose up -d mysql
@@ -73,7 +74,8 @@ main() {
   backup_db || { log "backup failed, abort deploy"; exit 1; }
 
   # 4. 替换应用容器并探活
-  APP_IMAGE="$IMAGE" docker compose up -d app
+  docker compose up -d app
+  docker compose up -d caddy
   if wait_health; then
     cp "$LAST_GOOD_FILE" "$LAST_GOOD_FILE.prev" 2>/dev/null || true
     echo "$IMAGE" > "$LAST_GOOD_FILE"
