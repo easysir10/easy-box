@@ -79,18 +79,17 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     () => (previewFile && previewKind ? URL.createObjectURL(previewFile) : null),
     [previewFile, previewKind]
   );
-  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  // 同 MediaRangeEditor：换新回收旧，不做卸载即回收（StrictMode 双挂载会误杀）
+  const prevPreviewRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevPreviewRef.current;
+    if (prev && prev !== previewUrl) URL.revokeObjectURL(prev);
+    prevPreviewRef.current = previewUrl;
+  }, [previewUrl]);
 
-  // 图片工具的文件缩略图（本机 objectURL，移除/卸载时回收）
+  // 图片工具的文件缩略图（本机 objectURL；移除/清空时回收，卸载交给页面回收）
   const [thumbMap] = useState(() => new Map<File, string>());
   const showThumbs = tool.accept.startsWith("image/");
-  useEffect(
-    () => () => {
-      thumbMap.forEach((u) => URL.revokeObjectURL(u));
-      thumbMap.clear();
-    },
-    [thumbMap]
-  );
   const revokeThumb = (f: File) => {
     const u = thumbMap.get(f);
     if (u) {
@@ -391,6 +390,13 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               )}
             </div>
             <div className="space-y-5">
+              {rangeTool && !rangeFile && (
+                <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-3 text-[13px] leading-[1.6] text-slate-500">
+                  选择{rangeTool.kind === "audio" ? "音频" : "视频"}文件后，这里会出现
+                  <b className="text-sky-600">波形 / 时间轴</b>
+                  ，拖动即可选段试听，无需手动填秒数。
+                </p>
+              )}
               {rangeTool && rangeFile && (
                 <MediaRangeEditor
                   kind={rangeTool.kind}
@@ -401,7 +407,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                 />
               )}
               {tool.params
-                .filter((p) => visible(p) && !(rangeTool && rangeFile && (p.key === "start" || p.key === "end")))
+                .filter((p) => visible(p) && !(rangeTool && (p.key === "start" || p.key === "end")))
                 .map((p) => {
                 const useSegmented =
                   p.type === "select" && p.options && p.options.length <= 3;

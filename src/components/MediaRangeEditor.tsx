@@ -30,7 +30,14 @@ function num(v: string): number | null {
 
 export default function MediaRangeEditor({ kind, file, value, optional, onChange }: Props) {
   const url = useMemo(() => URL.createObjectURL(file), [file]);
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  // StrictMode 下挂载 cleanup 会先执行一次，不能在 cleanup 里回收当前 URL；
+  // 改为「创建新 URL 时回收上一个」，组件卸载时的最后一个 URL 交给浏览器页面回收
+  const prevUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevUrlRef.current;
+    if (prev && prev !== url) URL.revokeObjectURL(prev);
+    prevUrlRef.current = url;
+  }, [url]);
 
   const mediaRef = useRef<HTMLMediaElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
