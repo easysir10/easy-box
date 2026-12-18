@@ -119,7 +119,14 @@ export async function makeGif(ctx: ProcessCtx): Promise<void> {
   const out = path.join(ctx.outputDir, `${split(f.name)}.gif`);
 
   if (ctx.files.length === 1 && VIDEO_EXTS.test(f.name)) {
-    await runFfmpeg(["-i", f.path, "-vf", vf, "-loop", "0", out]);
+    // 可选裁剪：只取 start→end 一段转 GIF
+    const s = Number(ctx.params.start);
+    const e = Number(ctx.params.end);
+    const trim =
+      Number.isFinite(s) && Number.isFinite(e) && e > s
+        ? ["-ss", String(Math.max(0, s)), "-t", String(e - s)]
+        : [];
+    await runFfmpeg([...trim, "-i", f.path, "-vf", vf, "-loop", "0", out]);
     ensureOutput(out);
     return;
   }

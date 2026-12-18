@@ -1,10 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
 import { HEIC_UNSUPPORTED_TOOLS, ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
+import MediaRangeEditor, { type RangeValue } from "./MediaRangeEditor";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
+
+/** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
+const RANGE_TOOLS: Record<string, { kind: "audio" | "video"; optional: boolean }> = {
+  "audio-cut": { kind: "audio", optional: false },
+  "video-cut": { kind: "video", optional: false },
+  "gif-maker": { kind: "video", optional: true },
+};
+
+const PLAYABLE_AUDIO = /\.(mp3|m4a|wav|ogg|flac|aac|opus|weba)$/i;
+const PLAYABLE_VIDEO = /\.(mp4|m4v|webm|mov)$/i;
+const VIDEO_FILE = /\.(mp4|mov|mkv|avi|webm|flv|wmv|ts|m4v|3gp|mpg|mpeg)$/i;
 
 type JobState = {
   id: string;
@@ -41,6 +53,60 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const theme = getCategoryTheme(tool.category);
+
+  // 选段编辑器：单文件且属于配置的工具时启用
+  const rangeTool = RANGE_TOOLS[tool.id];
+  const rangeFile =
+    rangeTool && files.length === 1 && (rangeTool.kind === "audio" || VIDEO_FILE.test(files[0]!.name))
+      ? files[0]!
+      : null;
+  const rangeValue: RangeValue = { start: params.start ?? "", end: params.end ?? "" };
+  const onRangeChange = useCallback(
+    (v: RangeValue) => setParams((prev) => ({ ...prev, start: v.start, end: v.end })),
+    []
+  );
+
+  // 非选段工具的媒体试听/预览（仅本机播放，不上传）
+  const previewFile = !rangeFile ? files[0] ?? null : null;
+  const previewKind = previewFile
+    ? PLAYABLE_AUDIO.test(previewFile.name)
+      ? "audio"
+      : PLAYABLE_VIDEO.test(previewFile.name)
+        ? "video"
+        : null
+    : null;
+  const previewUrl = useMemo(
+    () => (previewFile && previewKind ? URL.createObjectURL(previewFile) : null),
+    [previewFile, previewKind]
+  );
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+
+  // 图片工具的文件缩略图（本机 objectURL，移除/卸载时回收）
+  const [thumbMap] = useState(() => new Map<File, string>());
+  const showThumbs = tool.accept.startsWith("image/");
+  useEffect(
+    () => () => {
+      thumbMap.forEach((u) => URL.revokeObjectURL(u));
+      thumbMap.clear();
+    },
+    [thumbMap]
+  );
+  const revokeThumb = (f: File) => {
+    const u = thumbMap.get(f);
+    if (u) {
+      URL.revokeObjectURL(u);
+      thumbMap.delete(f);
+    }
+  };
+  const thumbFor = (f: File): string | null => {
+    if (!showThumbs) return null;
+    let u = thumbMap.get(f);
+    if (!u) {
+      u = URL.createObjectURL(f);
+      thumbMap.set(f, u);
+    }
+    return u;
+  };
 
   const loadUser = useCallback(async () => {
     try {
@@ -114,7 +180,11 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   }
 
   function removeFile(index: number) {
-    setFiles((prev) => prev.filter((_, i) => i !== index));
+    setFiles((prev) => {
+      const removed = prev[index];
+      if (removed) revokeThumb(removed);
+      return prev.filter((_, i) => i !== index);
+    });
   }
 
   function moveFile(index: number, delta: -1 | 1) {
@@ -128,8 +198,14 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     });
   }
 
+  function clearThumbs() {
+    thumbMap.forEach((u) => URL.revokeObjectURL(u));
+    thumbMap.clear();
+  }
+
   function resetAll() {
     setFiles([]);
+    clearThumbs();
     setJob(null);
     setErr("");
     setElapsed(0);
@@ -315,7 +391,18 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               )}
             </div>
             <div className="space-y-5">
-              {tool.params.filter(visible).map((p) => {
+              {rangeTool && rangeFile && (
+                <MediaRangeEditor
+                  kind={rangeTool.kind}
+                  file={rangeFile}
+                  value={rangeValue}
+                  optional={rangeTool.optional}
+                  onChange={onRangeChange}
+                />
+              )}
+              {tool.params
+                .filter((p) => visible(p) && !(rangeTool && rangeFile && (p.key === "start" || p.key === "end")))
+                .map((p) => {
                 const useSegmented =
                   p.type === "select" && p.options && p.options.length <= 3;
                 return (
@@ -434,7 +521,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setFiles([])}
+                    onClick={() => {
+                      setFiles([]);
+                      clearThumbs();
+                    }}
                     disabled={busy}
                     className="font-medium text-slate-400 transition hover:text-red-500 disabled:opacity-40"
                   >
@@ -502,12 +592,17 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
 
             {files.length > 0 && (
               <ul className="mt-4 max-h-64 space-y-2 overflow-auto pr-1 text-[13.5px]">
-                {files.map((f, i) => (
+                {files.map((f, i) => {
+                  const thumb = thumbFor(f);
+                  return (
                   <li
                     key={`${f.name}-${f.size}-${i}`}
                     className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/70 bg-slate-50/70 px-3.5 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
+                      {thumb ? (
+                        <img src={thumb} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover ring-1 ring-slate-200" />
+                      ) : null}
                       {tool.multiple && (
                         <span className="flex h-5.5 w-5.5 shrink-0 items-center justify-center rounded-md bg-slate-200/80 text-[11.5px] font-semibold tabular-nums text-slate-600">
                           {i + 1}
@@ -558,8 +653,20 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                       </button>
                     </div>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
+            )}
+
+            {!rangeFile && previewUrl && previewKind && (
+              <div className="mt-4 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3">
+                <p className="mb-2 text-[12px] text-slate-400">本机试听 / 预览（仅浏览器播放，不会上传）</p>
+                {previewKind === "audio" ? (
+                  <audio src={previewUrl} controls className="w-full" />
+                ) : (
+                  <video src={previewUrl} controls className="max-h-60 w-full rounded-lg bg-black" />
+                )}
+              </div>
             )}
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6">

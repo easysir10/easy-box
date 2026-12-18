@@ -356,7 +356,7 @@ let p0Spent = 0;
       p0Spent += 2;
     }
     {
-      const { job } = await submitAndWait("gif-maker", [new File([fs.readFileSync(path.join(tmp, "clip.mp4"))], "clip.mp4")], { fps: 10, width: 160 });
+      const { job } = await submitAndWait("gif-maker", [new File([fs.readFileSync(path.join(tmp, "clip.mp4"))], "clip.mp4")], { fps: 10, width: 160, start: 0, end: 1 });
       check("p0 gif-maker done", job.status === "done", job.error || "");
       if (job.status === "done") {
         const b = await dl(job);

@@ -167,6 +167,8 @@ export const TOOLS: ToolDef[] = [
     params: [
       { key: "fps", label: "帧率", type: "number", default: 12, min: 5, max: 24, step: 1, help: "每秒帧数，越高越流畅" },
       { key: "width", label: "宽度（px）", type: "number", default: 480, min: 100, max: 1080, step: 20, help: "高度等比缩放" },
+      { key: "start", label: "开始（秒）", type: "number", default: "", min: 0, step: 0.1, placeholder: "整段", help: "视频转 GIF 时可只取一段，留空 = 从头" },
+      { key: "end", label: "结束（秒）", type: "number", default: "", min: 0, step: 0.1, placeholder: "整段", help: "留空 = 到结尾" },
     ],
     enabled: true,
     phase: 1,
