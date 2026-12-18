@@ -70,7 +70,7 @@ jobs:
 
       - name: Sync deploy files to server
         if: ${{ steps.ready.outputs.ready == 'true' }}
-        uses: appleboy/scp-action@v1.1.0
+        uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
@@ -81,7 +81,7 @@ jobs:
 
       - name: Deploy (pull → backup → up → health → auto-rollback)
         if: ${{ steps.ready.outputs.ready == 'true' }}
-        uses: appleboy/ssh-action@v1.2.2
+        uses: appleboy/ssh-action@v1.2.5
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
