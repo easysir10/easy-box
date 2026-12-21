@@ -117,6 +117,8 @@ flowchart LR
 
 ## 五、分支保护规则
 
+> **可用性前提（2026-12 核实）**：分支保护与规则集在**公共仓库免费；私有仓库需要 GitHub Pro（约 $4/月）**。本仓库当前是「私有 + 免费」，API 确认功能不可用（`Upgrade to GitHub Pro or make this repository public`）。先三选一再动手配置：升级 Pro / 仓库转公开（源码会公开，README 里的运营文案先自查）/ 暂不做保护（靠流程纪律 + CI/CD 自动备份、探活、回滚兜底，缺的只是「直推 main 被工具强制拦截」这道闸）。
+
 ### main —— 铁门
 
 Settings → Branches → Add branch protection rule（新版界面在 Settings → Rules → Rulesets 等价配置），pattern 填 `main`：
@@ -148,7 +150,7 @@ Settings → Branches → Add branch protection rule（新版界面在 Settings 
 **配套开关：**
 
 - Settings → General → Pull Requests → ✅ **Automatically delete head branches**（合并后自动删 feat 分支）。
-- Settings → Tags → Add tag protection rule：`v*` 仅维护者可推，防误触发发布流水线。
+- tag 保护改用**规则集**（旧 Protected tags 官方已宣布退役，2026-08-30 前迁移）：Settings → Rules → Rulesets → New ruleset → **Tag ruleset**，命名如 `protect-v-tags`，Target 选 Fast-forward pattern 填 `v*`，勾选 Restrict creations / updates / deletions，Bypass list 保留自己，状态设 Active——防误推 `v*` tag 触发发布流水线。
 
 ## 六、防漂移纪律：让「dev = main + 未发布改动」永远成立
 
@@ -222,15 +224,15 @@ Settings → Branches → Add branch protection rule（新版界面在 Settings 
 ## 九、落地清单
 
 1. [x] `ci.yml` 触发条件加入 dev（PR→dev / push→dev）
-2. [ ] 激活 dev：它落后 main 2 个提交且无独有提交，直接快进对齐：
+2. [x] dev 对齐 main：已随 PR #4 合并自然完成（下方快进命令留档备查）：
    ```bash
    git checkout dev
    git merge --ff-only main
    git push origin dev
    ```
-3. [ ] GitHub：main 分支保护（第五节铁门表格逐项）+ tag 保护 `v*` + 自动删除 head 分支
+3. [ ] GitHub：main 分支保护（第五节铁门表格逐项）+ tag ruleset 保护 `v*`（旧 Protected tags 已退役，步骤见第五节配套开关）+ 自动删除 head 分支；**注意第五节可用性前提——私有 + 免费计划下这些功能不可用，先按三选一决策**
 4. [ ] GitHub：dev 分支保护（第五节 dev 表格：PR + CI 必过，不设 up-to-date）
-5. [ ] 新增 `.github/PULL_REQUEST_TEMPLATE.md`（第八节内容）
+5. [x] 新增 `.github/PULL_REQUEST_TEMPLATE.md`（已随 PR #4 合入）
 6. [ ] Settings → General 确认 **Squash and merge** 可选（feat PR 用）；发布 PR 手动选 merge commit
 7. [x] `release.yml` 加 tag 守卫（注意步骤名含冒号需加引号，否则整个 workflow 会被 GitHub 判为无效文件）
 8. [ ] 全流程演练：两个小改动走 `feat/a`、`feat/b` → 分别 PR 进 dev（看 dev 上的 CI）→ 一次发布 PR 合入 main → 观察只触发这一次发布
