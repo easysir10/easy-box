@@ -131,6 +131,8 @@ docs/               部署指南 / 路线图 / 闲鱼运营文案
 
 ## 文档
 
+- [分支与协作规范](docs/BRANCHING.md)
+- [CI/CD 方案设计](docs/CI-CD.md)
 - [闲鱼商品文案与定价](docs/闲鱼文案与定价.md)
 - [部署指南](docs/DEPLOY.md)
 - [二期三期路线图](docs/ROADMAP.md)
