@@ -29,6 +29,16 @@ type JobState = {
 
 type UserInfo = { id: number; username: string; points: number };
 
+type HistoryJob = {
+  id: string;
+  status: JobState["status"];
+  error?: string;
+  outputs: JobState["outputs"];
+  createdAt: number;
+  finishedAt?: number;
+  expired?: boolean;
+};
+
 function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -49,6 +59,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const [elapsed, setElapsed] = useState(0);
   const [user, setUser] = useState<UserInfo | null | undefined>(undefined);
   const [taskBonus, setTaskBonus] = useState(0);
+  const [history, setHistory] = useState<HistoryJob[] | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -130,6 +141,32 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       if (tickRef.current) clearInterval(tickRef.current);
     };
   }, [loadUser]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/jobs?tool=${encodeURIComponent(tool.id)}&limit=8`);
+      if (!r.ok) {
+        if (r.status === 401) setHistory([]);
+        return;
+      }
+      const d = (await r.json()) as { jobs?: HistoryJob[] };
+      setHistory(d.jobs ?? []);
+    } catch {
+      // ignore network error
+    }
+  }, [tool.id]);
+
+  useEffect(() => {
+    if (user === undefined) return;
+    loadHistory();
+  }, [user, loadHistory]);
+
+  const hasPendingHistory = history?.some((j) => j.status === "queued" || j.status === "processing") ?? false;
+  useEffect(() => {
+    if (!hasPendingHistory) return;
+    const t = setInterval(() => void loadHistory(), 4000);
+    return () => clearInterval(t);
+  }, [hasPendingHistory, loadHistory]);
 
   const visible = (p: ParamDef) => !p.showIf || params[p.showIf.key] === p.showIf.equals;
 
@@ -256,6 +293,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           if (tickRef.current) clearInterval(tickRef.current);
           setSubmitting(false);
           window.dispatchEvent(new Event("tb:refresh"));
+          void loadHistory();
         }
       } catch {
         // 网络抖动时忽略本轮，下一轮继续轮询
@@ -814,6 +852,74 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           )}
         </div>
       </div>
+
+      {/* Recent Jobs: results stay downloadable for 24h even after a page refresh */}
+      {history && history.some((h) => h.id !== job?.id) && (
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[15.5px] font-semibold text-slate-900">最近任务</h2>
+            <p className="text-[12.5px] text-slate-400">结果文件保留 24 小时，刷新页面后也可在此重新下载</p>
+          </div>
+          <ul className="space-y-3">
+            {history
+              .filter((h) => h.id !== job?.id)
+              .map((h) => (
+                <li key={h.id} className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                  <p className="mb-2.5 flex items-center gap-2 text-[13px] font-medium text-slate-700">
+                    {h.status === "done" ? (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    ) : h.status === "failed" ? (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                    ) : (
+                      <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                    )}
+                    {h.status === "done"
+                      ? "处理完成"
+                      : h.status === "failed"
+                        ? "处理失败"
+                        : h.status === "queued"
+                          ? "排队中…"
+                          : "处理中…"}
+                    <span className="font-normal tabular-nums text-slate-400">
+                      {new Date(h.finishedAt ?? h.createdAt).toLocaleString("zh-CN", {
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </p>
+                  {h.status === "done" &&
+                    (h.expired || h.outputs.length === 0 ? (
+                      <p className="text-[13px] text-slate-400">结果文件已过期（超过 24 小时）</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {h.outputs.map((o) => (
+                          <li key={o.name}>
+                            <a
+                              href={`/api/files/${h.id}/${encodeURIComponent(o.name)}`}
+                              className="group flex items-center justify-between gap-4 rounded-xl border border-sky-200/80 bg-white px-4 py-3 text-[14px] transition hover:border-sky-400 hover:bg-sky-50"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-800 group-hover:text-sky-700">{o.name}</p>
+                                <p className="mt-0.5 text-[12.5px] tabular-nums text-slate-400">{fmtSize(o.size)}</p>
+                              </div>
+                              <span className="inline-flex h-8 shrink-0 items-center rounded-lg bg-sky-500 px-3.5 text-[13px] font-medium text-white transition group-hover:bg-sky-600">
+                                下载
+                              </span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    ))}
+                  {h.status === "failed" && (
+                    <p className="text-[13px] text-red-600">{h.error || "未知错误"}</p>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

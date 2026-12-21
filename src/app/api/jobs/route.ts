@@ -3,11 +3,32 @@ import path from "path";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
-import { createJob, creditPoints, getXianyuKeyword, spendPoints, updateJob } from "@/lib/store";
+import { createJob, creditPoints, getXianyuKeyword, listJobsByUser, spendPoints, updateJob } from "@/lib/store";
 import { jobUploadDir, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
 
 export const maxDuration = 300;
+
+export async function GET(req: Request) {
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  const url = new URL(req.url);
+  const tool = url.searchParams.get("tool") ?? undefined;
+  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 20);
+  const jobs = await listJobsByUser(user.id, limit, tool || undefined);
+  return NextResponse.json({
+    jobs: jobs.map((j) => ({
+      id: j.id,
+      tool: j.tool,
+      status: j.status,
+      error: j.error,
+      outputs: j.outputs,
+      createdAt: j.createdAt,
+      finishedAt: j.finishedAt,
+      expired: j.status === "done" && j.outputs.length === 0,
+    })),
+  });
+}
 
 export async function POST(req: Request) {
   const user = await currentUser();

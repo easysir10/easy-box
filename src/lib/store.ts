@@ -611,11 +611,16 @@ export async function listJobs(limit = 50): Promise<Job[]> {
   return rows.map(toJob);
 }
 
-export async function listJobsByUser(userId: number, limit = 20): Promise<Job[]> {
-  const rows = await query<JobRow>(
-    "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-    [userId, limit]
-  );
+export async function listJobsByUser(userId: number, limit = 20, tool?: string): Promise<Job[]> {
+  const rows = tool
+    ? await query<JobRow>(
+        "SELECT * FROM jobs WHERE user_id = ? AND tool = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [userId, tool, limit]
+      )
+    : await query<JobRow>(
+        "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [userId, limit]
+      );
   return rows.map(toJob);
 }
 
