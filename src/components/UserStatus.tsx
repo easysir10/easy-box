@@ -6,6 +6,19 @@ import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 
 type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean };
 
+const EMAIL_SUFFIXES = [
+  "@qq.com",
+  "@163.com",
+  "@126.com",
+  "@foxmail.com",
+  "@gmail.com",
+  "@outlook.com",
+  "@hotmail.com",
+  "@sina.com",
+  "@sohu.com",
+  "@139.com",
+];
+
 export default function UserStatus() {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [signupBonus, setSignupBonus] = useState(2);
@@ -18,6 +31,8 @@ export default function UserStatus() {
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
   const [emailCode, setEmailCode] = useState("");
+  const [suffixOpen, setSuffixOpen] = useState(false);
+  const [suffixIndex, setSuffixIndex] = useState(0);
   const [emailSending, setEmailSending] = useState(false);
   const [emailCooldown, setEmailCooldown] = useState(0);
   const [emailHint, setEmailHint] = useState("");
@@ -99,6 +114,23 @@ export default function UserStatus() {
     const t = setTimeout(() => setEmailCooldown((s) => s - 1), 1000);
     return () => clearTimeout(t);
   }, [emailCooldown]);
+
+  const atIdx = email.lastIndexOf("@");
+  const emailLocal = atIdx === -1 ? email : email.slice(0, atIdx);
+  const suffixTyped = atIdx === -1 ? "" : email.slice(atIdx + 1).trim().toLowerCase();
+  const suffixOptions = EMAIL_SUFFIXES.filter(
+    (s) => s.startsWith("@" + suffixTyped) && s !== "@" + suffixTyped
+  );
+
+  useEffect(() => {
+    setSuffixIndex(0);
+  }, [email]);
+
+  function pickSuffix(suffix: string) {
+    setEmail(emailLocal + suffix);
+    setSuffixOpen(false);
+    if (err) setErr("");
+  }
 
   async function sendCode() {
     if (emailSending || emailCooldown > 0) return;
@@ -290,20 +322,66 @@ export default function UserStatus() {
                     </>
                   )}
                 </p>
-                <label className="block text-[13px]">
+                <div className="block text-[13px]">
                   <span className="mb-1.5 block text-slate-500">邮箱地址</span>
-                  <input
-                    value={email}
-                    onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (err) setErr("");
-                    }}
-                    type="email"
-                    autoComplete="email"
-                    placeholder="如 you@qq.com"
-                    className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
-                  />
-                </label>
+                  <div className="relative">
+                    <input
+                      value={email}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setSuffixOpen(true);
+                        if (err) setErr("");
+                      }}
+                      onFocus={() => setSuffixOpen(true)}
+                      onBlur={() => setSuffixOpen(false)}
+                      onKeyDown={(e) => {
+                        if (suffixOpen && suffixOptions.length > 0) {
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setSuffixIndex((i) => (i + 1) % suffixOptions.length);
+                            return;
+                          }
+                          if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setSuffixIndex((i) => (i - 1 + suffixOptions.length) % suffixOptions.length);
+                            return;
+                          }
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            pickSuffix(suffixOptions[suffixIndex % suffixOptions.length]);
+                            return;
+                          }
+                        }
+                        if (e.key === "Escape") setSuffixOpen(false);
+                      }}
+                      type="email"
+                      autoComplete="email"
+                      placeholder="如 you@qq.com"
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+                    />
+                    {suffixOpen && !/\s/.test(email) && emailLocal.length > 0 && suffixOptions.length > 0 && (
+                      <div
+                        onMouseDown={(e) => e.preventDefault()}
+                        className="absolute left-0 right-0 top-full z-10 mt-1 max-h-52 overflow-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+                      >
+                        {suffixOptions.map((s, i) => (
+                          <button
+                            key={s}
+                            type="button"
+                            onClick={() => pickSuffix(s)}
+                            onMouseEnter={() => setSuffixIndex(i)}
+                            className={`flex w-full items-center px-3.5 py-2 text-left text-[13px] transition ${
+                              i === suffixIndex ? "bg-sky-50 text-sky-700" : "text-slate-600 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="truncate">{emailLocal}</span>
+                            <span className="shrink-0 font-medium">{s}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
                 <label className="mt-3 block text-[13px]">
                   <span className="mb-1.5 block text-slate-500">验证码</span>
                   <div className="flex gap-2">
