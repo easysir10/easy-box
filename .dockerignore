@@ -1,10 +1,13 @@
 node_modules
 .next
 .data
+models
 *.log
 .env
 .env.local
 docs
 scripts
+!scripts/copy-pdf-worker.mjs
+!scripts/download-models.mjs
 deploy
 .github

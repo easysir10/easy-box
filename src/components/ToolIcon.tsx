@@ -275,6 +275,37 @@ export default function ToolIcon({
           <path d="M13 16h4" />
         </svg>
       );
+    case "image-matting":
+      return (
+        <svg {...props}>
+          <path d="m5 19 8-8" />
+          <path d="M13.5 3.5v4" />
+          <path d="M11.5 5.5h4" />
+          <path d="m18.5 12.5 3 3-6 6-4-1-1-4z" />
+        </svg>
+      );
+    case "ocr":
+      return (
+        <svg {...props}>
+          <path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8" />
+          <path d="M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8" />
+          <path d="M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16" />
+          <path d="M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16" />
+          <path d="M8 9.5h8" />
+          <path d="M8 13h2.5" />
+          <path d="M13.5 13H16" />
+          <path d="M8 16.5h5" />
+        </svg>
+      );
+    case "office2pdf":
+      return (
+        <svg {...props}>
+          <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+          <path d="M14 3v6h6" />
+          <path d="M8 15.5h8" />
+          <path d="M12 12.5v6" />
+        </svg>
+      );
     default:
       return (
         <svg {...props}>

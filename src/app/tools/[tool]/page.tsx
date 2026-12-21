@@ -69,8 +69,12 @@ export default async function ToolPage({
                       <p className="truncate text-sm font-medium text-slate-800 group-hover:text-sky-600">
                         {t.name}
                       </p>
-                      <span className="shrink-0 text-xs tabular-nums text-sky-600">
-                        {t.cost} 点
+                      <span
+                        className={`shrink-0 text-xs tabular-nums ${
+                          t.previewFree || t.cost === 0 ? "text-emerald-600" : "text-sky-600"
+                        }`}
+                      >
+                        {t.previewFree ? "预览免费" : t.cost === 0 ? "免费" : `${t.cost} 点`}
                       </span>
                     </div>
                     <p className="truncate text-xs text-slate-400">{t.tagline}</p>

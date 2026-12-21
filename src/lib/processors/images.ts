@@ -328,7 +328,7 @@ export async function splitImage(ctx: ProcessCtx): Promise<void> {
 }
 
 /** zip 内重名会静默覆盖丢文件：重名时追加 -2/-3 序号 */
-function uniqueName(used: Set<string>, name: string): string {
+export function uniqueName(used: Set<string>, name: string): string {
   if (!used.has(name)) {
     used.add(name);
     return name;

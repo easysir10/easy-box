@@ -1,6 +1,10 @@
 import { compressVideo, convertAudio, convertVideo, cutAudio, cutVideo, extractAudio, makeGif } from "./video";
 import { compressImages, convertImages, mergeImages, renameImages, resizeImages, shrinkToSize, splitImage, watermarkImages } from "./images";
 import { imagesToPdf, mergePdfs, splitPdf, stampPdf } from "./pdf";
+import { makeIdPhoto } from "./idphoto";
+import { mattingImages } from "./matting";
+import { runOcr } from "./ocr";
+import { convertOfficeToPdf } from "./office";
 
 export type ProcessCtx = {
   inputDir: string;
@@ -49,6 +53,14 @@ export async function processTool(toolId: string, ctx: ProcessCtx): Promise<void
       return mergeImages(ctx);
     case "image-split":
       return splitImage(ctx);
+    case "idphoto":
+      return makeIdPhoto(ctx);
+    case "image-matting":
+      return mattingImages(ctx);
+    case "ocr":
+      return runOcr(ctx);
+    case "office2pdf":
+      return convertOfficeToPdf(ctx);
     default:
       throw new Error(`未知工具：${toolId}`);
   }

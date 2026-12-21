@@ -1,6 +1,15 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  serverExternalPackages: ["sharp", "ffmpeg-static", "pdf-lib", "jszip", "mysql2", "nodemailer"],
+  serverExternalPackages: [
+    "sharp",
+    "ffmpeg-static",
+    "pdf-lib",
+    "jszip",
+    "mysql2",
+    "nodemailer",
+    "onnxruntime-node",
+    "tesseract.js",
+  ],
   webpack: (config, { nextRuntime }) => {
     if (nextRuntime === "edge") {
       // instrumentation.ts 仅在 nodejs 运行时使用（内部有 NEXT_RUNTIME 守卫），
