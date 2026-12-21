@@ -820,6 +820,92 @@ export function getTool(id: string): ToolDef | null {
   return TOOLS.find((t) => t.id === id) ?? null;
 }
 
+/** 首页推荐：优先展示能直接完成一件事的主力工具 */
+export const FEATURED_TOOL_IDS = [
+  "idphoto",
+  "image-matting",
+  "video-compress",
+  "ocr",
+  "pdf2word",
+  "video-subtitle",
+] as const;
+
+export const HOME_SCENES: { title: string; desc: string; toolId: string }[] = [
+  { title: "考试报名照片", desc: "换底色、一寸二寸、打印排版", toolId: "idphoto" },
+  { title: "报名照压到指定大小", desc: "压到 20KB、50KB 等限制", toolId: "image-shrink" },
+  { title: "视频太大发不出去", desc: "压缩成更小的 MP4", toolId: "video-compress" },
+  { title: "商品图去背景", desc: "透明底或白底批量抠图", toolId: "image-matting" },
+  { title: "图片转文字", desc: "截图识别，导出 TXT / Excel", toolId: "ocr" },
+  { title: "PDF 转 Word", desc: "提取文字层，生成可编辑文档", toolId: "pdf2word" },
+];
+
+const TOOL_KEYWORDS: Record<string, string[]> = {
+  "video-compress": ["微信发不了", "视频太大", "压缩", "变小", "发微信"],
+  "audio-extract": ["视频转mp3", "提取音频", "网课", "录音"],
+  "audio-cut": ["铃声", "截取音频", "剪辑"],
+  "video-convert": ["mov转mp4", "mkv", "avi", "格式转换"],
+  "video-cut": ["截取视频", "剪一段"],
+  "gif-maker": ["动图", "表情包"],
+  "audio-convert": ["flac", "wav转mp3", "音频转换"],
+  "pdf-merge": ["合并pdf", "发票", "扫描件"],
+  "pdf-split": ["拆分pdf", "提取页"],
+  img2pdf: ["图片转pdf", "交作业", "扫描件"],
+  "pdf-stamp": ["页码", "pdf水印"],
+  "image-compress": ["图片压缩", "照片太大"],
+  "image-watermark": ["加水印", "防盗图"],
+  "image-rename": ["批量改名", "重命名"],
+  "image-convert": ["苹果照片", "heic", "webp转jpg", "iphone"],
+  "image-shrink": ["报名照", "20kb", "50kb", "指定大小", "考试报名"],
+  "image-resize": ["改尺寸", "像素"],
+  "image-merge": ["拼图", "长图"],
+  "image-split": ["九宫格", "切图"],
+  pdf2word: ["pdf转word", "可编辑"],
+  idphoto: ["证件照", "报名照", "一寸", "二寸", "换底色", "简历照"],
+  "image-matting": ["抠图", "去背景", "白底图", "透明底", "商品白底"],
+  ocr: ["文字识别", "图片转文字", "截图识别", "转excel", "会议记录"],
+  office2pdf: ["word转pdf", "excel转pdf", "ppt转pdf"],
+  "video-subtitle": ["字幕", "语音转文字", "srt", "会议录音"],
+};
+
+export function toolSearchText(tool: ToolDef): string {
+  return [tool.id, tool.name, tool.tagline, tool.desc, ...(TOOL_KEYWORDS[tool.id] ?? [])]
+    .join(" ")
+    .toLowerCase();
+}
+
+export function unlockActionLabel(tool: Pick<ToolDef, "id" | "unlockCost">): string {
+  const cost = tool.unlockCost ?? 0;
+  const action =
+    tool.id === "idphoto"
+      ? "下载全部证件照及打印版"
+      : tool.id === "image-matting"
+        ? "下载透明背景原图"
+        : tool.id === "ocr"
+          ? "导出完整文字及 Excel"
+          : tool.id === "video-subtitle"
+            ? "下载完整字幕和文字稿"
+            : "解锁高清文件";
+  return `${action}（${cost} 点）`;
+}
+
+export function nextToolsForFile(filename: string, currentId?: string): ToolDef[] {
+  const name = filename.toLowerCase();
+  const ids = /\.(png|jpe?g|webp|gif|bmp)$/.test(name)
+    ? ["image-compress", "image-resize", "image-convert", "image-shrink", "image-watermark", "image-matting", "ocr", "img2pdf", "idphoto"]
+    : /\.pdf$/.test(name)
+      ? ["pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
+      : /\.(mp4|mov|mkv|avi|webm|m4v)$/.test(name)
+        ? ["video-compress", "video-convert", "video-cut", "audio-extract", "gif-maker", "video-subtitle"]
+        : /\.(mp3|m4a|wav|flac|ogg|aac)$/.test(name)
+          ? ["audio-cut", "audio-convert", "video-subtitle"]
+          : [];
+  return ids
+    .filter((id) => id !== currentId)
+    .map((id) => getTool(id))
+    .filter((t): t is ToolDef => !!t?.enabled)
+    .slice(0, 4);
+}
+
 /** 这些工具需要真正解码图片，而 sharp 预编译包不支持 iPhone HEIC：提交前拦截并给出明确提示。
  *  image-convert 不在此列——它对 HEIC 有专门的 heif-convert 预处理链路 */
 export const HEIC_UNSUPPORTED_TOOLS = new Set([

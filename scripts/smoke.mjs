@@ -587,11 +587,33 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
   check("anonymous me -> null", ((await me.json()).user ?? null) === null);
   const r = await api("/api/pay/orders");
   check("anonymous orders rejected", r.status === 401, `status=${r.status}`);
+  const { PDFDocument } = await import("pdf-lib");
+  const anonPdf = await PDFDocument.create();
+  anonPdf.addPage([200, 200]);
   const fd = new FormData();
   fd.set("tool", "pdf-merge");
   fd.set("params", "{}");
+  fd.append("files", new File([await anonPdf.save()], "anon.pdf"));
   const rj = await api("/api/jobs", { method: "POST", body: fd });
-  check("anonymous job rejected", rj.status === 401, `status=${rj.status}`);
+  check("anonymous paid job rejected", rj.status === 401, `status=${rj.status}`);
+  const sharpMod = await import("sharp");
+  const sharp = sharpMod.default ?? sharpMod;
+  const png = await sharp({ create: { width: 80, height: 60, channels: 3, background: "green" } }).png().toBuffer();
+  const freeFd = new FormData();
+  freeFd.set("tool", "image-watermark");
+  freeFd.set("params", JSON.stringify({ text: "试用", position: "tile", opacity: "40", fontSize: "20", color: "white" }));
+  freeFd.append("files", new File([png], "anon.png"));
+  const freeRes = await api("/api/jobs", { method: "POST", body: freeFd });
+  const freeData = await freeRes.json();
+  const anonCookie = (freeRes.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
+  check("anonymous free job accepted", freeRes.ok && !!freeData.jobId && !!anonCookie, JSON.stringify(freeData));
+  if (freeData.jobId && anonCookie) {
+    const anonJob = await pollJob(freeData.jobId, anonCookie);
+    check("anonymous free job done", anonJob.status === "done", anonJob.error || "");
+    const listed = await api("/api/jobs?limit=5", {}, anonCookie);
+    const listedData = await listed.json();
+    check("anonymous history visible", listed.ok && (listedData.jobs ?? []).some((j) => j.id === freeData.jobId));
+  }
 }
 // ---------- 14. 渠道归因统计（?ref 注册来源 + 卡密投放渠道）----------
 {

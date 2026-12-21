@@ -1,10 +1,11 @@
 import fs from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
-import { clientIp, currentUser } from "@/lib/auth";
+import { cookies } from "next/headers";
+import { clientIp, currentUser, makeSessionToken, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
 import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
 import { rateLimit } from "@/lib/rateLimit";
-import { createJob, filterUnlockedJobIds, getXianyuKeyword, listJobsByUser } from "@/lib/store";
+import { createAnonGuest, createJob, filterUnlockedJobIds, getXianyuKeyword, listJobsByUser } from "@/lib/store";
 import { jobUploadDir, listLockedFiles, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
 import { missingDependencies } from "@/lib/readiness";
@@ -23,7 +24,7 @@ function fmtRetry(seconds: number): string {
 
 export async function GET(req: Request) {
   const user = await currentUser();
-  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  if (!user) return NextResponse.json({ jobs: [] });
   const url = new URL(req.url);
   const tool = url.searchParams.get("tool") ?? undefined;
   const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 20);
@@ -55,8 +56,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const user = await currentUser();
-  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  let user = await currentUser();
 
   const form = await req.formData();
   const toolId = String(form.get("tool") ?? "");
@@ -104,6 +104,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: `${missing.join("、")} 未就绪，暂无法处理，未扣点` }, { status: 503 });
   }
   const charge = tool.previewFree ? 0 : tool.cost;
+  if (!user && charge > 0) {
+    return NextResponse.json({ error: "请先登录，或兑换卡密后使用" }, { status: 401 });
+  }
+  if (!user) {
+    const created = rateLimit(`anonguest:${clientIp(req)}`, 8, FREE_JOB_WINDOW_MS);
+    if (!created.ok) {
+      return NextResponse.json({ error: "当前网络试用次数过多，请稍后再试或登录后继续" }, { status: 429 });
+    }
+    user = await createAnonGuest({ signupIp: clientIp(req) });
+    (await cookies()).set(USER_COOKIE, makeSessionToken(user.id), sessionCookieOptions());
+  }
 
   // 免费任务不扣点：账号/IP 双维限频，先于建任务和写盘执行
   if (charge === 0) {

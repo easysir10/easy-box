@@ -500,6 +500,11 @@ async function insertGuestUser(t: Tx, extra?: { channel?: string; signupIp?: str
   throw lastError ?? new Error("创建临时账号失败");
 }
 
+/** 未登录试用免费工具时创建 0 点临时账号，不送注册点数 */
+export async function createAnonGuest(extra?: { signupIp?: string }): Promise<User> {
+  return withTx((t) => insertGuestUser(t, { channel: "anon", signupIp: extra?.signupIp }));
+}
+
 /**
  * 免注册兑换：为有效卡密自动创建临时账号（用户名 guest_ 开头，继承卡密投放渠道），
  * 整卡点数转入临时账号，卡密置为已使用。全部在同一事务内，卡密无效/已用过返回 null。

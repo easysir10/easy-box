@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   getToolAccess,
@@ -8,6 +8,7 @@ import {
   type ToolAccess,
   type ToolCategory,
   type ToolDef,
+  toolSearchText,
 } from "@/lib/pricing";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 import PriceBadge, { accessAccentClass } from "@/components/PriceBadge";
@@ -16,7 +17,7 @@ const ACCESS_ORDER: Record<ToolAccess, number> = { free: 0, preview: 1, paid: 2 
 
 function matchesQuery(t: ToolDef, q: string) {
   if (!q) return true;
-  return `${t.name} ${t.tagline} ${t.desc}`.toLowerCase().includes(q);
+  return toolSearchText(t).includes(q);
 }
 
 export default function ToolGrid({
@@ -28,6 +29,15 @@ export default function ToolGrid({
 }) {
   const [category, setCategory] = useState<"all" | ToolCategory>("all");
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    const onSearch = (e: Event) => {
+      const value = (e as CustomEvent<string>).detail;
+      if (typeof value === "string") setQuery(value);
+    };
+    window.addEventListener("tb:search", onSearch);
+    return () => window.removeEventListener("tb:search", onSearch);
+  }, []);
 
   const q = query.trim().toLowerCase();
   const order = useMemo(() => new Map(tools.map((t, i) => [t.id, i])), [tools]);

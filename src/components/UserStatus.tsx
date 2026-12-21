@@ -274,6 +274,12 @@ export default function UserStatus() {
     return (
       <div ref={wrapRef} className="relative flex items-center gap-2">
         <Link
+          href="/tasks"
+          className="hidden h-10 items-center rounded-xl px-3 text-[13px] font-medium text-slate-600 hover:bg-slate-100 sm:flex"
+        >
+          任务中心
+        </Link>
+        <Link
           href="/recharge"
           className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
         >
@@ -470,6 +476,12 @@ export default function UserStatus() {
 
   return (
     <div ref={wrapRef} className="relative flex items-center gap-2.5">
+      <Link
+        href="/tasks"
+        className="hidden h-10 items-center rounded-xl px-3 text-[13px] font-medium text-slate-600 hover:bg-slate-100 sm:flex"
+      >
+        任务中心
+      </Link>
       {user.role !== "admin" && (
         <Link
           href="/recharge"
@@ -524,6 +536,13 @@ export default function UserStatus() {
           >
             点数明细
           </button>
+          <Link
+            href="/tasks"
+            onClick={() => setMenuOpen(false)}
+            className="block rounded-xl px-3.5 py-2.5 text-[13.5px] text-slate-700 transition hover:bg-slate-50"
+          >
+            任务中心
+          </Link>
           {user.role === "admin" && (
             <Link
               href="/admin"

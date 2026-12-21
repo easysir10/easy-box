@@ -3,7 +3,7 @@ import { TOOLS } from "@/lib/pricing";
 import { SITE_URL } from "@/lib/site";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const staticPaths = ["", "/recharge", "/feedback"];
+  const staticPaths = ["", "/recharge", "/feedback", "/tasks"];
   const lastModified = new Date();
   return [
     ...staticPaths.map((p) => ({ url: `${SITE_URL}${p}`, lastModified })),

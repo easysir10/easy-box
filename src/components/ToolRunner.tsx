@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
-import { HEIC_UNSUPPORTED_TOOLS, ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
+import { HEIC_UNSUPPORTED_TOOLS, nextToolsForFile, ONLINE_PURCHASE_ENABLED, unlockActionLabel } from "@/lib/pricing";
 import MediaRangeEditor, { type RangeValue } from "./MediaRangeEditor";
 import ToolPreview, { PREVIEW_TOOLS } from "./ToolPreview";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
+import CardRedeemBox from "@/components/CardRedeemBox";
 
 /** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
 const RANGE_TOOLS: Record<string, { kind: "audio" | "video"; optional: boolean }> = {
@@ -173,6 +174,27 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     };
   }, [loadUser]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fromJob = params.get("fromJob");
+    const file = params.get("file");
+    if (!fromJob || !file) return;
+    let alive = true;
+    fetch(`/api/files/${fromJob}/${encodeURIComponent(file)}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error();
+        const blob = await r.blob();
+        if (!alive) return;
+        setFiles([new File([blob], file, { type: blob.type || "application/octet-stream" })]);
+      })
+      .catch(() => {
+        if (alive) setErr("无法载入上一任务的结果，请重新上传文件");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const loadHistory = useCallback(async () => {
     try {
       const r = await fetch(`/api/jobs?tool=${encodeURIComponent(tool.id)}&limit=8`);
@@ -322,6 +344,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       const d = (await r.json()) as { jobId?: string; error?: string };
       if (!r.ok || !d.jobId) throw new Error(d.error || "提交失败");
       startPolling(d.jobId);
+      void loadUser();
       window.dispatchEvent(new Event("tb:refresh"));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "提交失败");
@@ -471,26 +494,25 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       </div>
 
       {/* Login / Points Hint Banner */}
-      {user === null && (
-        <div className="flex flex-col gap-3 rounded-xl border border-sky-200/80 bg-sky-50/70 px-5 py-3.5 text-[14px] text-sky-900 sm:flex-row sm:items-center sm:justify-between">
-          <span>
-            登录后即可使用工具，新用户注册赠送免费点数；闲鱼购买的卡密无需注册，兑换后可直接使用。
-          </span>
-          <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
-            <Link
-              href={`/recharge?tool=${tool.id}`}
-              className="inline-flex h-8.5 items-center rounded-lg border border-sky-300 bg-white px-4 text-[13px] font-medium text-sky-700 transition hover:border-sky-400"
-            >
-              卡密免注册兑换
-            </Link>
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
-              className="h-8.5 rounded-lg bg-sky-500 px-4 text-[13px] font-medium text-white transition hover:bg-sky-600"
-            >
-              去登录 / 注册
-            </button>
-          </div>
+      {user === null && (tool.cost === 0 || tool.previewFree) && (
+        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-5 py-3.5 text-[14px] text-emerald-900">
+          {tool.previewFree
+            ? "无需登录即可免费预览效果。满意后再兑换卡密解锁下载。"
+            : "无需登录即可免费使用，每天有次数限制。"}
+        </div>
+      )}
+
+      {user === null && tool.cost > 0 && !tool.previewFree && (
+        <div className="space-y-3 rounded-xl border border-sky-200/80 bg-sky-50/70 px-5 py-4 text-[14px] text-sky-900">
+          <p>本工具按次扣点。可直接在此兑换卡密，无需注册；也可以登录后使用账户点数。</p>
+          <CardRedeemBox compact onSuccess={() => void loadUser()} />
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
+            className="text-[13px] font-medium text-sky-700 hover:underline"
+          >
+            已有账号，去登录
+          </button>
         </div>
       )}
 
@@ -503,12 +525,9 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               ? "可以在充值页在线购买，或兑换闲鱼购买的卡密。"
               : "请回闲鱼购买卡密，到兑换页输入卡密兑换点数。"}
           </span>
-          <Link
-            href={`/recharge?tool=${tool.id}`}
-            className="inline-flex h-8.5 shrink-0 items-center self-start rounded-lg bg-red-500 px-4 text-[13px] font-medium text-white transition hover:bg-red-600 sm:self-auto"
-          >
-            {ONLINE_PURCHASE_ENABLED ? "去充值" : "去兑换卡密"}
-          </Link>
+          <div className="w-full sm:max-w-md">
+            <CardRedeemBox compact onSuccess={() => void loadUser()} />
+          </div>
         </div>
       )}
 
@@ -903,7 +922,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           onClick={resetAll}
                           className="h-9 rounded-lg border border-slate-200 px-3.5 text-[13px] font-medium text-slate-600 transition hover:bg-slate-50"
                         >
-                          继续处理
+                          再处理一次
                         </button>
                       </div>
 
@@ -912,16 +931,48 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           <p className="mb-2.5 text-[12.5px] text-slate-400">
                             效果预览（页面直接查看、无水印；下方免费下载为带水印版，高清原件解锁后下载）
                           </p>
-                          <img
-                            src={`/api/jobs/${job.id}/preview`}
-                            alt="处理结果预览"
-                            draggable={false}
-                            onContextMenu={(e) => e.preventDefault()}
-                            onError={(e) => {
-                              e.currentTarget.style.display = "none";
-                            }}
-                            className="mx-auto max-h-96 w-auto max-w-full rounded-lg bg-white object-contain ring-1 ring-slate-100"
-                          />
+                          <div className={`grid gap-3 ${files[0] && showThumbs ? "sm:grid-cols-2" : ""}`}>
+                            {files[0] && showThumbs && thumbFor(files[0]) && (
+                              <div>
+                                <p className="mb-1.5 text-[12px] text-slate-500">原图</p>
+                                <img
+                                  src={thumbFor(files[0])!}
+                                  alt="原图"
+                                  className="mx-auto max-h-80 w-auto max-w-full rounded-lg bg-white object-contain ring-1 ring-slate-100"
+                                />
+                              </div>
+                            )}
+                            <div>
+                              {files[0] && showThumbs && <p className="mb-1.5 text-[12px] text-slate-500">处理结果</p>}
+                              <img
+                                src={`/api/jobs/${job.id}/preview`}
+                                alt="处理结果预览"
+                                draggable={false}
+                                onContextMenu={(e) => e.preventDefault()}
+                                onError={(e) => {
+                                  e.currentTarget.style.display = "none";
+                                }}
+                                className="mx-auto max-h-80 w-auto max-w-full rounded-lg bg-white object-contain ring-1 ring-slate-100"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {!tool.previewFree && files[0] && showThumbs && thumbFor(files[0]) && job.outputs[0] && /\.(png|jpe?g|webp)$/i.test(job.outputs[0].name) && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <p className="mb-1.5 text-[12px] text-slate-500">原图</p>
+                            <img src={thumbFor(files[0])!} alt="原图" className="mx-auto max-h-72 w-auto max-w-full rounded-lg object-contain ring-1 ring-slate-100" />
+                          </div>
+                          <div>
+                            <p className="mb-1.5 text-[12px] text-slate-500">处理结果</p>
+                            <img
+                              src={`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}?view=1`}
+                              alt="处理结果"
+                              className="mx-auto max-h-72 w-auto max-w-full rounded-lg object-contain ring-1 ring-slate-100"
+                            />
+                          </div>
                         </div>
                       )}
 
@@ -973,7 +1024,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                                   job.unlocked ? "text-emerald-800" : "text-amber-900"
                                 }`}
                               >
-                                {job.unlocked ? "高清文件（已解锁）" : "高清原件"}
+                                {job.unlocked ? "可下载文件（已解锁）" : "解锁后可下载"}
                               </p>
                               <p
                                 className={`mt-0.5 text-[12.5px] ${
@@ -982,7 +1033,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                               >
                                 {job.unlocked
                                   ? "以下文件可直接下载，24 小时内有效"
-                                  : `预览免费；解锁高清需 ${job.unlockCost ?? tool.unlockCost} 点`}
+                                  : `预览免费。当前余额 ${user?.points ?? 0} 点，解锁需 ${job.unlockCost ?? tool.unlockCost} 点`}
                               </p>
                             </div>
                             {!job.unlocked && (
@@ -998,7 +1049,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                                     解锁中…
                                   </>
                                 ) : (
-                                  <>解锁高清（{job.unlockCost ?? tool.unlockCost} 点）</>
+                                  <>{unlockActionLabel(tool)}</>
                                 )}
                               </button>
                             )}
@@ -1036,6 +1087,37 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                               )
                             )}
                           </ul>
+                        </div>
+                      )}
+
+                      {(() => {
+                        const nextFile =
+                          (job.unlocked ? job.lockedOutputs : undefined)?.find((o) => !/\.zip$/i.test(o.name)) ??
+                          job.outputs.find((o) => !/\.zip$/i.test(o.name));
+                        const next = nextFile ? nextToolsForFile(nextFile.name, tool.id) : [];
+                        if (!nextFile || next.length === 0) return null;
+                        return (
+                          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4">
+                            <p className="text-[13px] font-medium text-slate-700">继续处理这份结果</p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              {next.map((t) => (
+                                <Link
+                                  key={t.id}
+                                  href={`/tools/${t.id}?fromJob=${job.id}&file=${encodeURIComponent(nextFile.name)}`}
+                                  className="rounded-lg bg-white px-3 py-1.5 text-[12.5px] font-medium text-slate-700 ring-1 ring-slate-200 hover:text-sky-700 hover:ring-sky-300"
+                                >
+                                  {t.name}
+                                </Link>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {tool.previewFree && !job.unlocked && (user?.points ?? 0) < (job.unlockCost ?? tool.unlockCost ?? 0) && (
+                        <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-4">
+                          <p className="mb-2 text-[13px] text-sky-900">点数不足，可在此兑换卡密后解锁。</p>
+                          <CardRedeemBox compact onSuccess={() => void loadUser()} />
                         </div>
                       )}
                     </div>
@@ -1176,7 +1258,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           disabled={unlocking}
                           className="inline-flex h-8 items-center rounded-lg border border-amber-300 bg-amber-50 px-3 text-[12.5px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
                         >
-                          {unlocking ? "解锁中…" : `解锁高清（${h.unlockCost} 点）`}
+                          {unlocking ? "解锁中…" : unlockActionLabel(tool)}
                         </button>
                       )}
                     </div>
