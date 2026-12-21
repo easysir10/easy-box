@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import {
   buildWatermarkSvg,
   FONT_FAMILY,
@@ -116,7 +116,13 @@ export default function ToolPreview({ toolId, file, params }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [zoom, setZoom] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
   const blobRef = useRef<string | null>(null);
+  const zoomRef = useRef(1);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
 
   const takeUrl = (blob: Blob): string => {
     if (blobRef.current) URL.revokeObjectURL(blobRef.current);
@@ -130,6 +136,67 @@ export default function ToolPreview({ toolId, file, params }: Props) {
     },
     []
   );
+
+  const clampOffsetFor = (z: number, o: { x: number; y: number }) => {
+    const el = wrapperRef.current;
+    if (!el || z <= 1) return { x: 0, y: 0 };
+    const maxX = (el.offsetWidth * (z - 1)) / 2;
+    const maxY = (el.offsetHeight * (z - 1)) / 2;
+    return {
+      x: Math.min(maxX, Math.max(-maxX, o.x)),
+      y: Math.min(maxY, Math.max(-maxY, o.y)),
+    };
+  };
+
+  function applyZoom(z: number, resetOffset = false) {
+    const prev = zoomRef.current;
+    const nz = Math.min(8, Math.max(0.5, z));
+    zoomRef.current = nz;
+    setZoom(nz);
+    setOffset((o) => (resetOffset || nz === 1 ? { x: 0, y: 0 } : clampOffsetFor(nz, { x: (o.x * nz) / prev, y: (o.y * nz) / prev })));
+  }
+
+  const zoomToActual = () => {
+    const el = wrapperRef.current;
+    if (!el || !state) return;
+    const fitWidth = el.offsetWidth / zoomRef.current;
+    if (fitWidth > 0 && state.width > 0) applyZoom(state.width / fitWidth);
+  };
+
+  // 新预览图重置缩放
+  useEffect(() => {
+    zoomRef.current = 1;
+    setZoom(1);
+    setOffset({ x: 0, y: 0 });
+  }, [state?.url]);
+
+  // Ctrl/⌘ + 滚轮缩放（需要非被动监听才能阻止页面缩放/滚动）
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !state?.url) return;
+      e.preventDefault();
+      applyZoom(zoomRef.current * (e.deltaY < 0 ? 1.12 : 1 / 1.12));
+    };
+    vp.addEventListener("wheel", onWheel, { passive: false });
+    return () => vp.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state?.url]);
+
+  const onViewportPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (zoom <= 1) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+  };
+  const onViewportPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    setOffset(clampOffsetFor(zoom, { x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y }));
+  };
+  const onViewportPointerUp = () => {
+    dragRef.current = null;
+  };
 
   const paramsKey = JSON.stringify(params);
 
@@ -336,11 +403,27 @@ export default function ToolPreview({ toolId, file, params }: Props) {
         <p className="rounded-xl bg-slate-50 px-4 py-3 text-[13px] text-slate-500">填写水印文字后即可预览效果</p>
       ) : (
         <div className="space-y-3">
-          <div className="flex justify-center overflow-hidden rounded-xl bg-slate-100 p-3">
+          <div
+            ref={viewportRef}
+            onPointerDown={onViewportPointerDown}
+            onPointerMove={onViewportPointerMove}
+            onPointerUp={onViewportPointerUp}
+            onPointerCancel={onViewportPointerUp}
+            className="flex justify-center overflow-hidden rounded-xl bg-slate-100 p-3"
+          >
             {state?.url ? (
-              <div className="relative inline-block">
+              <div
+                ref={wrapperRef}
+                className="relative inline-block touch-none select-none"
+                style={{
+                  transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
+                  transformOrigin: "center",
+                  cursor: zoom > 1 ? "grab" : "default",
+                }}
+                onDoubleClick={() => (zoom === 1 ? applyZoom(2) : applyZoom(1, true))}
+              >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={state.url} alt="效果预览" className="block max-h-[420px] max-w-full" />
+                <img src={state.url} alt="效果预览" className="block max-h-[420px] max-w-full" draggable={false} />
                 {state.overlay && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={state.overlay.url} alt="水印效果" className="absolute" style={overlayStyle(state.overlay)} />
@@ -352,6 +435,44 @@ export default function ToolPreview({ toolId, file, params }: Props) {
               <p className="px-4 py-8 text-center text-[13px] text-slate-400">正在生成预览…</p>
             )}
           </div>
+          {state?.url && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 text-[12.5px] text-slate-500">
+              <button
+                type="button"
+                onClick={() => applyZoom(zoomRef.current / 1.25)}
+                disabled={zoom <= 0.5}
+                aria-label="缩小"
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-[14px] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                −
+              </button>
+              <span className="w-12 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                onClick={() => applyZoom(zoomRef.current * 1.25)}
+                disabled={zoom >= 8}
+                aria-label="放大"
+                className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-[14px] transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZoom(1, true)}
+                className="h-7 rounded-md border border-slate-200 px-2 transition hover:bg-slate-50"
+              >
+                适应
+              </button>
+              <button
+                type="button"
+                onClick={zoomToActual}
+                className="h-7 rounded-md border border-slate-200 px-2 transition hover:bg-slate-50"
+              >
+                1:1
+              </button>
+              <span className="ml-1 text-[11.5px] text-slate-400">Ctrl+滚轮缩放 · 双击放大 · 放大后拖动查看局部</span>
+            </div>
+          )}
           {state?.note && <p className="text-[12.5px] leading-[1.6] text-slate-400">{state.note}</p>}
           {loading && state?.url && <p className="text-[12px] text-slate-400">参数已变化，正在更新预览…</p>}
         </div>
