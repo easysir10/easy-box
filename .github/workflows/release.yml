@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Guard: tag must be on main
+      - name: "Guard: tag must be on main"
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch origin main --quiet
