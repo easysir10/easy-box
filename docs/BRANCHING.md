@@ -168,7 +168,7 @@ Settings → Branches → Add branch protection rule（新版界面在 Settings 
 **1. tag 发布守卫**：防止在非 main 提交（比如 dev 的提交）上误打 `v*` tag。在 `release.yml` 构建步骤前加：
 
 ```yaml
-      - name: Guard: tag must be on main
+      - name: "Guard: tag must be on main"
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           git fetch origin main --quiet
@@ -232,7 +232,7 @@ Settings → Branches → Add branch protection rule（新版界面在 Settings 
 4. [ ] GitHub：dev 分支保护（第五节 dev 表格：PR + CI 必过，不设 up-to-date）
 5. [ ] 新增 `.github/PULL_REQUEST_TEMPLATE.md`（第八节内容）
 6. [ ] Settings → General 确认 **Squash and merge** 可选（feat PR 用）；发布 PR 手动选 merge commit
-7. [ ] （可选）`release.yml` 加 tag 守卫
+7. [x] `release.yml` 加 tag 守卫（注意步骤名含冒号需加引号，否则整个 workflow 会被 GitHub 判为无效文件）
 8. [ ] 全流程演练：两个小改动走 `feat/a`、`feat/b` → 分别 PR 进 dev（看 dev 上的 CI）→ 一次发布 PR 合入 main → 观察只触发这一次发布
 
 ## 十、应急与例外
