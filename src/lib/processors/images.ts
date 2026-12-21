@@ -4,64 +4,24 @@ import { execFile } from "child_process";
 import sharp from "sharp";
 import { makeZip, splitBase } from "../files";
 import type { ProcessCtx } from "./index";
+import { buildWatermarkSvg, type WatermarkPosition } from "../watermarkSvg";
 
 sharp.cache(false);
 
 type ColorKey = "white" | "black" | "red";
 const COLORS: Record<ColorKey, string> = { white: "#ffffff", black: "#111111", red: "#e11d48" };
 
-function xmlEscape(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
-}
-
-function textWidth(text: string, fontSize: number): number {
-  let w = 0;
-  for (const ch of text) {
-    w += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(ch) ? fontSize : fontSize * 0.55;
-  }
-  return w;
-}
-
-const FONT_FAMILY = "Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif";
-
-type Position = "tile" | "center" | "bottom-right" | "bottom-center" | "top-left";
-
+/** 与 buildWatermarkSvg 相同，但输入输出走 Buffer（sharp 合成用） */
 function buildWatermark(
   imgW: number,
   imgH: number,
-  opts: { text: string; position: Position; opacity: number; fontSize: number; fill: string }
+  opts: { text: string; position: WatermarkPosition; opacity: number; fontSize: number; fill: string }
 ): { input: Buffer; width: number; height: number; gravity?: "centre" | "south east" | "south" | "north west" } {
-  const fill = opts.fill;
-  if (opts.position === "tile") {
-    const tw = Math.ceil(textWidth(opts.text, opts.fontSize));
-    const cw = tw + opts.fontSize * 2;
-    const ch = opts.fontSize * 4;
-    const svg =
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${imgW}" height="${imgH}">` +
-      `<defs><pattern id="w" width="${cw}" height="${ch}" patternUnits="userSpaceOnUse">` +
-      `<text x="${opts.fontSize}" y="${ch / 2 + opts.fontSize * 0.35}" font-family="${FONT_FAMILY}" ` +
-      `font-size="${opts.fontSize}" fill="${fill}" fill-opacity="${opts.opacity}" ` +
-      `transform="rotate(-20 ${cw / 2} ${ch / 2})">${xmlEscape(opts.text)}</text>` +
-      `</pattern></defs><rect width="100%" height="100%" fill="url(#w)"/></svg>`;
-    return { input: Buffer.from(svg), width: imgW, height: imgH };
-  }
-  const tw = Math.ceil(textWidth(opts.text, opts.fontSize));
-  const w = tw + opts.fontSize * 2;
-  const h = opts.fontSize * 2;
-  const gravityMap: Record<Exclude<Position, "tile">, "centre" | "south east" | "south" | "north west"> = {
-    center: "centre",
-    "bottom-right": "south east",
-    "bottom-center": "south",
-    "top-left": "north west",
-  };
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
-    `<text x="${opts.fontSize}" y="${opts.fontSize * 1.3}" font-family="${FONT_FAMILY}" ` +
-    `font-size="${opts.fontSize}" fill="${fill}" fill-opacity="${opts.opacity}">${xmlEscape(opts.text)}</text></svg>`;
-  return { input: Buffer.from(svg), width: w, height: h, gravity: gravityMap[opts.position] };
+  const wm = buildWatermarkSvg(imgW, imgH, opts);
+  return { input: Buffer.from(wm.svg), width: wm.width, height: wm.height, gravity: wm.gravity };
 }
 
-export { buildWatermark, FONT_FAMILY, textWidth };
+export { buildWatermark };
 
 async function readImageBuffer(p: string): Promise<Buffer> {
   return fs.promises.readFile(p);
@@ -100,7 +60,7 @@ export async function watermarkImages(ctx: ProcessCtx): Promise<void> {
   if (!text) throw new Error("水印文字不能为空");
   const position = (["tile", "center", "bottom-right", "bottom-center", "top-left"].includes(String(ctx.params.position))
     ? String(ctx.params.position)
-    : "tile") as Position;
+    : "tile") as WatermarkPosition;
   const opacity = clampInt(ctx.params.opacity, 5, 100, 40) / 100;
   const fontSize = clampInt(ctx.params.fontSize, 12, 200, 36);
   const color = (["white", "black", "red"].includes(String(ctx.params.color)) ? String(ctx.params.color) : "white") as ColorKey;

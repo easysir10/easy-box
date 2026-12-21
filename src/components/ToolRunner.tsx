@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
 import { HEIC_UNSUPPORTED_TOOLS, ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import MediaRangeEditor, { type RangeValue } from "./MediaRangeEditor";
+import ToolPreview, { PREVIEW_TOOLS } from "./ToolPreview";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 
 /** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
@@ -417,7 +418,8 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       {/* Main Workspace */}
       <div className={hasParams ? "grid gap-6 lg:grid-cols-12" : "space-y-6"}>
         {hasParams && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-7 lg:col-span-5">
+          <div className="space-y-6 lg:col-span-5">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-[15.5px] font-semibold text-slate-900">参数设置</h2>
               {isParamsModified && (
@@ -552,6 +554,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                 );
               })}
             </div>
+            </div>
+            {files[0] && PREVIEW_TOOLS.has(tool.id) && (
+              <ToolPreview toolId={tool.id} file={files[0]} params={params} />
+            )}
           </div>
         )}
 
