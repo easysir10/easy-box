@@ -117,7 +117,7 @@ flowchart LR
 
 ## 五、分支保护规则
 
-> **可用性前提（2026-12 核实）**：分支保护与规则集在**公共仓库免费；私有仓库需要 GitHub Pro（约 $4/月）**。本仓库当前是「私有 + 免费」，API 确认功能不可用（`Upgrade to GitHub Pro or make this repository public`）。先三选一再动手配置：升级 Pro / 仓库转公开（源码会公开，README 里的运营文案先自查）/ 暂不做保护（靠流程纪律 + CI/CD 自动备份、探活、回滚兜底，缺的只是「直推 main 被工具强制拦截」这道闸）。
+> **可用性前提（2026-12 核实）**：分支保护与规则集在**公共仓库免费；私有仓库需要 GitHub Pro（约 $4/月）**。本仓库当前是「私有 + 免费」，API 确认功能不可用（`Upgrade to GitHub Pro or make this repository public`）。**决策（2026-12-21）：暂不做保护**——选第三项，靠流程纪律 + CI/CD 兜底（自动备份/探活/自动回滚不受影响，缺的只是「直推 main 被工具强制拦截」这道闸）；本节与配套开关的配置表格留作未来升级 Pro 或转公开后的执行清单。
 
 ### main —— 铁门
 
@@ -230,8 +230,8 @@ Settings → Branches → Add branch protection rule（新版界面在 Settings 
    git merge --ff-only main
    git push origin dev
    ```
-3. [ ] GitHub：main 分支保护（第五节铁门表格逐项）+ tag ruleset 保护 `v*`（旧 Protected tags 已退役，步骤见第五节配套开关）+ 自动删除 head 分支；**注意第五节可用性前提——私有 + 免费计划下这些功能不可用，先按三选一决策**
-4. [ ] GitHub：dev 分支保护（第五节 dev 表格：PR + CI 必过，不设 up-to-date）
+3. [ ]（暂缓，待升级 Pro 或转公开后按第五节表格执行）GitHub：main 分支保护 + tag ruleset 保护 `v*`（旧 Protected tags 已退役，步骤见第五节配套开关）+ 自动删除 head 分支——自动删除 head 分支这个开关不受计划限制，现在就可以在 Settings → General 打开
+4. [ ]（暂缓，同上）GitHub：dev 分支保护（第五节 dev 表格：PR + CI 必过，不设 up-to-date）
 5. [x] 新增 `.github/PULL_REQUEST_TEMPLATE.md`（已随 PR #4 合入）
 6. [ ] Settings → General 确认 **Squash and merge** 可选（feat PR 用）；发布 PR 手动选 merge commit
 7. [x] `release.yml` 加 tag 守卫（注意步骤名含冒号需加引号，否则整个 workflow 会被 GitHub 判为无效文件）
