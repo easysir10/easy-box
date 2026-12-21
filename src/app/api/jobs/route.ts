@@ -5,8 +5,10 @@ import { cookies } from "next/headers";
 import { clientIp, currentUser, makeSessionToken, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
 import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
 import { rateLimit } from "@/lib/rateLimit";
-import { createAnonGuest, createJob, filterUnlockedJobIds, getXianyuKeyword, listJobsByUser } from "@/lib/store";
-import { jobUploadDir, listLockedFiles, sanitizeName } from "@/lib/files";
+import { createAnonGuest, createJob, filterUnlockedJobIds, getJob, isJobUnlocked, getXianyuKeyword, listJobsByUser } from "@/lib/store";
+import { jobUploadDir, jobOutputDir, jobLockedDir, listLockedFiles, sanitizeName } from "@/lib/files";
+import { checkRequest, reusableFiles } from "@/lib/jobRules";
+import { nextToolsForFile } from "@/lib/pricing";
 import { enqueueJob } from "@/lib/queue";
 import { missingDependencies } from "@/lib/readiness";
 
@@ -27,18 +29,23 @@ export async function GET(req: Request) {
   if (!user) return NextResponse.json({ jobs: [] });
   const url = new URL(req.url);
   const tool = url.searchParams.get("tool") ?? undefined;
-  const limit = Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 20);
-  const jobs = await listJobsByUser(user.id, limit, tool || undefined);
+  const limit = Math.trunc(Math.min(Math.max(Number(url.searchParams.get("limit")) || 10, 1), 20));
+  const offset = Math.trunc(Math.min(1000000, Math.max(0, Number(url.searchParams.get("offset")) || 0)));
+  const rows = await listJobsByUser(user.id, limit + 1, tool || undefined, offset, url.searchParams.get("status") || undefined);
+  const jobs = rows.slice(0, limit);
   const unlockedIds = await filterUnlockedJobIds(
     jobs.filter((j) => j.status === "done" && getTool(j.tool)?.previewFree).map((j) => j.id)
   );
   return NextResponse.json({
+    more: rows.length > limit,
     jobs: jobs.map((j) => {
       const def = getTool(j.tool);
       const preview = j.status === "done" && def?.previewFree;
       return {
         id: j.id,
         tool: j.tool,
+        cost: j.cost,
+        filename: j.files[0]?.name.replace(/^\d+_/, ""),
         status: j.status,
         error: j.error,
         outputs: j.outputs,
@@ -62,6 +69,8 @@ export async function POST(req: Request) {
   const toolId = String(form.get("tool") ?? "");
   const tool = getTool(toolId);
   if (!tool || !tool.enabled) return NextResponse.json({ error: "工具不存在" }, { status: 404 });
+  const charge = tool.previewFree ? 0 : tool.cost;
+  if (!user && charge > 0) return NextResponse.json({ error: "请先登录，或兑换卡密后使用" }, { status: 401 });
 
   let params: Record<string, string | number> = {};
   try {
@@ -71,7 +80,34 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "参数格式错误" }, { status: 400 });
   }
 
-  const files = form.getAll("files").filter((f): f is File => f instanceof File);
+  const files: (File | { name: string; size: number; sourcePath: string })[] =
+    form.getAll("files").filter((f): f is File => f instanceof File);
+  const from = form.get("fromJob");
+  if (typeof from === "string" && from) {
+    const job = user && await getJob(from);
+    const retry = form.get("retry") === "1";
+    if (!job || job.userId !== user?.id ||
+        (retry ? job.status !== "failed" || job.tool !== tool.id || !job.files.length : job.status !== "done" || !job.outputs.length) ||
+        Date.now() - (job.finishedAt ?? job.createdAt) >= 86400000) {
+      return NextResponse.json({ error: "原任务不存在或已过期" }, { status: 404 });
+    }
+    const previewFree = getTool(job.tool)?.previewFree;
+    const unlocked = !!previewFree && await isJobUnlocked(job.id);
+    const available = retry ? job.files : reusableFiles({ outputs: job.outputs, previewFree, unlocked,
+      lockedOutputs: unlocked ? listLockedFiles(job.id) : [] });
+    const root = retry ? jobUploadDir(job.id) : unlocked ? jobLockedDir(job.id) : jobOutputDir(job.id);
+    const names = form.getAll("sourceName");
+    if (!names.length || names.length > tool.maxFiles || new Set(names).size !== names.length) {
+      return NextResponse.json({ error: "接续文件数量不正确" }, { status: 400 });
+    }
+    for (const name of names.reverse()) {
+      const source = available.find(o => o.name === name);
+      if (!source || (!retry && !nextToolsForFile(source.name, job.tool).some(t => t.id === tool.id))) {
+        return NextResponse.json({ error: "请选择已解锁且格式兼容的文件" }, { status: 400 });
+      }
+      files.unshift({ ...source, sourcePath: path.join(root, source.name) });
+    }
+  }
   if (files.length === 0) return NextResponse.json({ error: "请选择文件" }, { status: 400 });
   if (files.length > tool.maxFiles) {
     return NextResponse.json({ error: `最多 ${tool.maxFiles} 个文件` }, { status: 400 });
@@ -99,13 +135,11 @@ export async function POST(req: Request) {
     );
   }
 
+  const problem = checkRequest(tool, params, files.map(f => f.size));
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
   const missing = missingDependencies(tool.id, tool.category);
   if (missing.length) {
     return NextResponse.json({ error: `${missing.join("、")} 未就绪，暂无法处理，未扣点` }, { status: 503 });
-  }
-  const charge = tool.previewFree ? 0 : tool.cost;
-  if (!user && charge > 0) {
-    return NextResponse.json({ error: "请先登录，或兑换卡密后使用" }, { status: 401 });
   }
   if (!user) {
     const created = rateLimit(`anonguest:${clientIp(req)}`, 8, FREE_JOB_WINDOW_MS);
@@ -158,8 +192,10 @@ export async function POST(req: Request) {
     const saved = [];
     for (let i = 0; i < files.length; i++) {
       const stored = `${i}_${sanitizeName(files[i]!.name)}`;
-      const buf = Buffer.from(await files[i]!.arrayBuffer());
-      fs.writeFileSync(path.join(dir, stored), buf);
+      const file = files[i]!;
+      const target = path.join(dir, stored);
+      if ("sourcePath" in file) await fs.promises.copyFile(file.sourcePath, target);
+      else await fs.promises.writeFile(target, Buffer.from(await file.arrayBuffer()));
       saved.push({ name: stored, size: files[i]!.size });
     }
     const balance = await createJob({ id, userId: user.id, tool: tool.id, params, cost: charge, files: saved });

@@ -1,17 +1,28 @@
 import fs from "fs";
 import path from "path";
-import { runFfmpeg } from "./ffmpeg";
+import { probeMedia, runFfmpeg } from "./ffmpeg";
 import type { ProcessCtx } from "./index";
 
 const CRF: Record<string, string> = { high: "20", balanced: "26", extreme: "33" };
 
+async function verifyCompression(input: string, output: string, source: Awaited<ReturnType<typeof probeMedia>>) {
+  if (fs.statSync(output).size >= fs.statSync(input).size) throw new Error("当前设置未减小文件，请提高压缩强度");
+  const result = await probeMedia(output);
+  if (result.duration <= 0 || Math.abs(source.duration - result.duration) > Math.max(0.5, source.duration * 0.005) ||
+      (source.hasAudio && !result.hasAudio)) throw new Error("压缩后时长或音轨异常，请更换源文件");
+  await runFfmpeg(["-xerror", "-i", output, "-map", "0:V:0", "-frames:v", "1", "-f", "null", "-"], 30000);
+}
+
 export async function compressVideo(ctx: ProcessCtx): Promise<void> {
+  if (String(ctx.params.mode) === "target") return compressVideoToSize(ctx);
   const f = ctx.files[0];
   const crf = CRF[String(ctx.params.level)] ?? CRF.balanced;
   const base = split(f.name);
   const out = path.join(ctx.outputDir, `${base}_压缩.mp4`);
+  const source = await probeMedia(f.path);
   await runFfmpeg([
     "-i", f.path,
+    "-map", "0:V:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
     "-c:v", "libx264",
     "-crf", crf,
     "-preset", "veryfast",
@@ -23,6 +34,45 @@ export async function compressVideo(ctx: ProcessCtx): Promise<void> {
     out,
   ]);
   ensureOutput(out);
+  await verifyCompression(f.path, out, source);
+}
+
+async function compressVideoToSize(ctx: ProcessCtx): Promise<void> {
+  const f = ctx.files[0]!;
+  const targetMB = Math.min(200, Math.max(5, Number(ctx.params.targetMB) || 20));
+  const targetBytes = targetMB * 1024 * 1024;
+  const info = await probeMedia(f.path);
+  if (!(info.duration > 0.2)) throw new Error("视频时长过短，无法按目标大小压缩");
+  const audioK = info.hasAudio ? 96 : 0;
+  let videoK = Math.floor((targetBytes * 8 * 0.9) / info.duration / 1000) - audioK;
+  if (videoK < 80) throw new Error(`时长较长，请缩短视频或将目标提高到至少 ${Math.ceil((80 + audioK) * 1000 * info.duration / 8 / 0.9 / 1048576)} MB`);
+  videoK = Math.min(videoK, 50000);
+  const base = split(f.name);
+  const out = path.join(ctx.outputDir, `${base}_${targetMB}MB.mp4`);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const edge = attempt === 2 ? 640 : videoK < 280 ? 854 : videoK < 500 ? 1280 : 4096;
+    const args = ["-i", f.path, "-map", "0:V:0", "-map", "0:a:0?", "-vf",
+      `scale=w='min(iw,${edge})':h='min(ih,${edge})':force_original_aspect_ratio=decrease:force_divisible_by=2`];
+    args.push(
+      "-c:v", "libx264",
+      "-b:v", `${videoK}k`,
+      "-maxrate", `${Math.round(videoK * 1.15)}k`,
+      "-bufsize", `${videoK * 2}k`,
+      "-preset", "veryfast",
+      "-pix_fmt", "yuv420p",
+      "-movflags", "+faststart"
+    );
+    if (info.hasAudio) args.push("-c:a", "aac", "-b:a", `${audioK}k`);
+    else args.push("-an");
+    args.push(out);
+    await runFfmpeg(args);
+    ensureOutput(out);
+    const size = fs.statSync(out).size;
+    if (size <= targetBytes) return verifyCompression(f.path, out, info);
+    videoK = Math.max(60, Math.floor(videoK * (targetBytes / size) * 0.9));
+  }
+  throw new Error(`无法压到 ${targetMB}MB 以内，请缩短视频或提高目标大小`);
 }
 
 export async function extractAudio(ctx: ProcessCtx): Promise<void> {

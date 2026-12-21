@@ -18,13 +18,47 @@ const BG_COLORS: Record<string, { hex: string; label: string }> = {
   red: { hex: "#e8281e", label: "红底" },
 };
 
+function resolveSpecs(params: ProcessCtx["params"]) {
+  const specKey = String(params.spec);
+  if (specKey === "custom") {
+    const width = Math.min(2000, Math.max(80, Math.round(Number(params.customW) || 295)));
+    const height = Math.min(2000, Math.max(80, Math.round(Number(params.customH) || 413)));
+    return [{ id: "custom", label: "自定义", width, height }];
+  }
+  const specIds = specKey === "all" ? Object.keys(SPECS) : [SPECS[specKey] ? specKey : "1inch"];
+  return specIds.map((id) => ({ id, ...SPECS[id]! }));
+}
+
+async function jpegWithinKB(input: Buffer, background: string, min: number, max: number) {
+  const encode = (quality: number) => sharp(input).flatten({ background })
+    .jpeg({ quality, mozjpeg: true }).toBuffer();
+  const upper = max ? max * 1024 : Infinity;
+  const first = await encode(95);
+  if (first.length >= min * 1024 && first.length <= upper) return first;
+  let low = first.length < min * 1024 ? 96 : 28;
+  let high = low === 96 ? 100 : 94;
+  let best: Buffer | undefined;
+  while (low <= high) {
+    const quality = Math.floor((low + high) / 2);
+    const buf = await encode(quality);
+    if (buf.length > upper) high = quality - 1;
+    else {
+      if (buf.length >= min * 1024) best = buf;
+      low = quality + 1;
+    }
+  }
+  if (!best) throw new Error("保持像素时无法满足 KB 区间，请降低下限、提高上限或调整规格");
+  return best;
+}
+
 /** 证件照制作：AI 抠图 → 按规格构图 → 换底色 → 可选六寸排版；可一次出多规格/多底色 */
 export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
-  const specKey = String(ctx.params.spec);
+  const specs = resolveSpecs(ctx.params);
   const bgKey = String(ctx.params.bg);
-  const specIds = specKey === "all" ? Object.keys(SPECS) : [SPECS[specKey] ? specKey : "1inch"];
   const bgIds = bgKey === "all" ? Object.keys(BG_COLORS) : [BG_COLORS[bgKey] ? bgKey : "white"];
   const layout = String(ctx.params.layout) !== "off";
+  const targetKB = Math.max(0, Math.round(Number(ctx.params.targetKB) || 0));
+  const minKB = Number(ctx.params.minKB ?? 0);
   const input = await fs.promises.readFile(ctx.files[0]!.path);
 
   const cut = await removeBackground(input);
@@ -36,20 +70,32 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
 
   const photos: Buffer[] = [];
   const sheets: Buffer[] = [];
+  const checks: string[] = ["证件照规格检查（请再按报名系统要求人工核对）", ""];
   const layoutBgId = bgIds.includes("white") ? "white" : bgIds[0]!;
 
-  for (const sid of specIds) {
-    const spec = SPECS[sid]!;
+  for (const spec of specs) {
     const cropped = await cropToSpec(boxed, spec);
     for (const bid of bgIds) {
       const bg = BG_COLORS[bid]!;
-      const photo = await sharp(cropped).flatten({ background: bg.hex }).jpeg({ quality: 95, mozjpeg: true }).toBuffer();
+      const photo = await jpegWithinKB(cropped, bg.hex, minKB, targetKB);
+      const meta = await sharp(photo).metadata();
+      if (meta.width !== spec.width || meta.height !== spec.height || meta.format !== "jpeg") {
+        throw new Error("证件照格式或像素与所选规格不一致");
+      }
       const multiBg = bgIds.length > 1;
       const name = multiBg
         ? `证件照_${spec.label}_${bg.label}_${spec.width}x${spec.height}.jpg`
         : `证件照_${spec.label}_${spec.width}x${spec.height}.jpg`;
       fs.writeFileSync(path.join(lock, name), photo);
       photos.push(photo);
+      checks.push(
+        `${name}`,
+        `  像素 ${meta.width}×${meta.height} ${meta.width === spec.width && meta.height === spec.height ? "符合" : "不符"}`,
+        `  格式 JPG`,
+        `  大小 ${(photo.length / 1024).toFixed(2)} KB${minKB || targetKB ? `（${minKB}～${targetKB || "不限"} KB，符合）` : ""}`,
+        `  底色 ${bg.label}`,
+        ""
+      );
 
       if (layout && bid === layoutBgId) {
         const sheet = await makeLayoutSheet(photo, spec.width, spec.height);
@@ -61,6 +107,7 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
       }
     }
   }
+  fs.writeFileSync(path.join(ctx.outputDir, "规格检查.txt"), checks.join("\n"), "utf8");
 
   const previewSrc = [...photos, ...sheets].slice(0, 9);
   const smalls = await Promise.all(previewSrc.map((p) => smallImage(p, photos.length > 3 ? 240 : 360)));
@@ -92,11 +139,11 @@ async function cropToSpec(
   let top = Math.round(y0 - cropH * 0.1);
   left = Math.max(0, Math.min(left, cut.width - Math.round(cropW)));
   top = Math.max(0, Math.min(top, cut.height - Math.round(cropH)));
-  const cw = Math.min(Math.round(cropW), cut.width - left);
-  const ch = Math.min(Math.round(cropH), cut.height - top);
+  const cw = Math.max(1, Math.min(Math.round(cropW), cut.width - left));
+  const ch = Math.max(1, Math.min(Math.round(cropH), cut.height - top));
   return sharp(cut.png)
     .extract({ left, top, width: cw, height: ch })
-    .resize(spec.width, spec.height, { fit: "fill" })
+    .resize(spec.width, spec.height, { fit: "contain", background: "#00000000" })
     .png()
     .toBuffer();
 }
@@ -168,6 +215,7 @@ async function makeLayoutSheet(photo: Buffer, pw: number, ph: number): Promise<B
   const cols = Math.floor((W - margin * 2 + gap) / (pw + gap));
   const rows = Math.floor((H - margin * 2 + gap) / (ph + gap));
   const count = Math.min(cols * rows, 30);
+  if (!count) throw new Error("照片超出六寸排版范围，请关闭排版");
   const parts: sharp.OverlayOptions[] = [];
   for (let i = 0; i < count; i++) {
     const r = Math.floor(i / cols);

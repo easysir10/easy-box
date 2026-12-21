@@ -10,6 +10,7 @@ function check(name, ok, extra = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`);
 }
 let adminCookie = "";
+let dependencies = {};
 let userCookie = "";
 async function api(pathname, init = {}, cookie = "") {
   const headers = { ...(init.headers || {}) };
@@ -58,6 +59,7 @@ process.once("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
   check("admin login", r.ok && d.user?.role === "admin", `status=${r.status} role=${d.user?.role}`);
   adminCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
   const rs = await api("/api/admin/stats", {}, adminCookie);
+  dependencies = (await rs.clone().json()).dependencies ?? {};
   check("admin api authorized", rs.ok, `status=${rs.status}`);
   const rw = await api("/api/auth/login", {
     method: "POST",
@@ -172,6 +174,7 @@ let taskBonus = 0;
 }
 // ---------- 7.5 免注册临时账号：未登录直接兑换卡密 → 自动建号登录 → 凭卡密找回 ----------
 let guestCookie = "";
+let recoveryKey;
 let guestId = 0;
 {
   const rg = await api(
@@ -180,6 +183,7 @@ let guestId = 0;
     adminCookie
   );
   const gkey = (await rg.json()).keys?.[0] ?? "";
+  recoveryKey = gkey;
   check("admin generate guest key", /^EB-/.test(gkey), gkey);
   // 未登录兑换：自动创建临时账号（guest_ 前缀），无需邮箱验证码，不送注册点
   const r = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: gkey }) });
@@ -267,6 +271,16 @@ let guestId = 0;
     const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
     const buf = Buffer.from(await r.arrayBuffer());
     check("image zip download", r.ok && buf[0] === 0x50 && buf[1] === 0x4b, `${buf.length}B`);
+    const reuse = new FormData();
+    reuse.set("tool", "image-rename");
+    reuse.set("fromJob", job.id);
+    for (const f of job.outputs.filter(o => o.name.endsWith(".jpg"))) reuse.append("sourceName", f.name);
+    const other = await api("/api/jobs", { method: "POST", body: reuse }, guestCookie);
+    check("other user cannot reuse results", other.status === 404);
+    const response = await api("/api/jobs", { method: "POST", body: reuse }, userCookie);
+    const ref = await response.json();
+    check("batch reuse without uploads", reuse.getAll("sourceName").length === 2 && response.ok &&
+      (await pollJob(ref.jobId, userCookie)).status === "done", ref.error);
   }
 }
 // ---------- 10. 音频提取（ffmpeg 链路；本机无法执行 ffmpeg 时记 SKIP）----------
@@ -364,12 +378,38 @@ let p0Spent = 0;
       p0Spent += 1;
     }
     {
-      const { job } = await submitAndWait("image-shrink", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { targetKB: 30 });
+      const sharp = (await import("sharp")).default;
+      const pixels = (await import("node:crypto")).randomBytes(300 * 300 * 3);
+      const original = await sharp(pixels, { raw: { width: 300, height: 300, channels: 3 } }).png().toBuffer();
+      const { job } = await submitAndWait("image-shrink", [new File([original], "img.png")], { targetKB: 40, keepPixels: "on" });
       check("p0 image-shrink done", job.status === "done", job.error || "");
       if (job.status === "done") {
         const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
         const b = Buffer.from(await r.arrayBuffer());
-        check("p0 image-shrink <=30KB zip", isZip(b) && b.length <= 30 * 1024 + 256, `${b.length}B`);
+        const zip = await (await import("jszip")).default.loadAsync(b);
+        const image = await Object.values(zip.files)[0].async("nodebuffer");
+        const meta = await sharp(image).metadata();
+        check("image-shrink <=40KB and 300x300", image.length <= 40960 && meta.width === 300 && meta.height === 300);
+      }
+      p0Spent += 2;
+    }
+    {
+      const small = new FormData();
+      small.set("tool", "video-compress");
+      small.set("params", JSON.stringify({ mode: "target", targetMB: 5 }));
+      small.append("files", new File([fs.readFileSync(path.join(tmp, "clip.mp4"))], "clip.mp4"));
+      const before = await userPoints();
+      const skipped = await api("/api/jobs", { method: "POST", body: small }, userCookie);
+      check("small video skipped without charge", skipped.status === 400 && (await userPoints()) === before);
+      const video = path.join(tmp, "portrait.mp4");
+      if (!mk(["-f","lavfi","-i","testsrc2=d=7:s=720x1280:r=25","-f","lavfi","-i","sine=duration=7",
+        "-c:v","libx264","-preset","ultrafast","-crf","5","-c:a","aac",video])) throw new Error("video fixture");
+      check("portrait source larger than target", fs.statSync(video).size > 5 * 1048576, `${fs.statSync(video).size}B`);
+      const { job } = await submitAndWait("video-compress", [new File([fs.readFileSync(video)], "clip.mp4")], { mode: "target", targetMB: 5 });
+      check("video target compress done", job.status === "done", job.error || "");
+      if (job.status === "done") {
+        const b = await dl(job);
+        check("video target compress <=5MB", isMp4(b) && b.length <= 5 * 1024 * 1024, `${b.length}B`);
       }
       p0Spent += 2;
     }
@@ -425,12 +465,33 @@ let unlockSpent = 0;
   check("free image-watermark done", freeJob.status === "done", freeJob.error || "");
   const afterFree = await userPoints();
   check("free tool costs nothing", afterFree === beforeFree, `before=${beforeFree} after=${afterFree}`);
-  const hasU2net = fs.existsSync(path.join(process.cwd(), "models", "u2net.onnx"));
+  const hasU2net = dependencies["抠图模型"];
   if (!hasU2net) {
     console.log("SKIP  AI 抠图解锁流程（缺少 models/u2net.onnx，可 npm run download:models）");
   } else {
     const before = await userPoints();
-    const { job: mJob } = await submitAndWait("image-matting", [new File([png], "m.png")], { bg: "transparent" });
+    const sample = await sharp(Buffer.from(`<svg width="600" height="720" xmlns="http://www.w3.org/2000/svg">
+      <rect width="600" height="720" fill="white"/><ellipse cx="200" cy="260" rx="130" ry="175" fill="orange"/>
+      <circle cx="160" cy="230" r="14"/><circle cx="240" cy="230" r="14"/>
+      <path d="M 50 720 Q 200 90 350 720 Z" fill="navy"/></svg>`)).png().toBuffer();
+    const photo = new File([sample], "sample.png");
+    for (const params of [{ minKB: 60, targetKB: 50 }, { spec: "custom", customW: 1900, customH: 1900, layout: "on" }]) {
+      const form = new FormData();
+      form.set("tool", "idphoto");
+      form.set("params", JSON.stringify(params));
+      form.set("files", photo);
+      const bad = await api("/api/jobs", { method: "POST", body: form }, userCookie);
+      check("reject invalid photo constraints", bad.status === 400 && (await userPoints()) === before);
+    }
+    const { job: id } = await submitAndWait("idphoto", [photo], { spec: "custom", customW: 300, customH: 400,
+      minKB: 1, targetKB: 50, layout: "off", bg: "blue" });
+    check("custom ID photo done", id.status === "done", id.error);
+    if (id.status === "done") {
+      const report = await api(`/api/files/${id.id}/${encodeURIComponent("规格检查.txt")}`, {}, userCookie);
+      check("ID report before unlock", report.ok && (await report.text()).includes("300×400 符合"));
+      check("ID bounds", id.lockedOutputs.some(f => f.name.endsWith(".jpg") && f.size >= 1024 && f.size <= 51200));
+    }
+    const { job: mJob } = await submitAndWait("image-matting", [photo], { bg: "transparent", canvas: "800", margin: 10 });
     check("matting preview done", mJob.status === "done", mJob.error || "");
     if (mJob.status === "done") {
       check("matting preview output", (mJob.outputs ?? []).length === 1, JSON.stringify(mJob.outputs));
@@ -453,6 +514,8 @@ let unlockSpent = 0;
         const r2 = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}`, {}, userCookie);
         const b = Buffer.from(await r2.arrayBuffer());
         check("unlocked png download", r2.ok && b[0] === 0x89 && b[1] === 0x50, `${b.length}B`);
+        const canvas = await sharp(b).metadata();
+        check("product square canvas", canvas.width === 800 && canvas.height === 800);
         const ru2 = await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie);
         const du2 = await ru2.json();
         const afterDup = await userPoints();
@@ -467,7 +530,7 @@ let unlockSpent = 0;
 }
 // ---------- 10c2. OCR → TXT + Excel（语言包齐备才跑）----------
 {
-  const hasTess = fs.existsSync(path.join(process.cwd(), "models", "tessdata", "eng.traineddata"));
+  const hasTess = dependencies["OCR 语言包"];
   if (!hasTess) {
     console.log("SKIP  OCR（缺少 models/tessdata，可 npm run download:models）");
   } else {
@@ -520,11 +583,49 @@ let batch2Spent = 0;
     check("pdf2word text inside", !!xml && xml.includes("EasyBox") && xml.includes("Second line"), `${xml?.length ?? 0}B xml`);
   }
 }
+{
+  const gsOk = dependencies.Ghostscript;
+  if (!gsOk) {
+    console.log("SKIP  PDF 压缩（本机未安装 Ghostscript，Docker 镜像已内置）");
+  } else {
+    const { PDFDocument } = await import("pdf-lib");
+    const d = await PDFDocument.create();
+    const pixels = (await import("node:crypto")).randomBytes(1200 * 1200 * 3);
+    const png = await (await import("sharp")).default(pixels, {raw:{width:1200,height:1200,channels:3}}).png().toBuffer();
+    const image = await d.embedPng(png);
+    d.addPage([400, 400]).drawImage(image, {width:400,height:400});
+    d.addPage([400, 400]).drawText("EasyBox", {x: 40, y: 300});
+    const original = await d.save();
+    const { job } = await submitAndWait("pdf-compress", [new File([original], "c.pdf")], { targetMB: 1 });
+    check("pdf-compress done", job.status === "done", job.error || "");
+    if (job.status === "done") {
+      batch2Spent += 2;
+      const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+      const b = Buffer.from(await r.arrayBuffer());
+      check("pdf-compress preserves pages", original.length > 1048576 && r.ok && (await PDFDocument.load(b)).getPageCount() === 2 && b.length <= 1048576, `${original.length} -> ${b.length}B`);
+      const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      const doc = await pdfjs.getDocument({data: new Uint8Array(b), isEvalSupported: false}).promise;
+      check("compressed PDF text", (await (await doc.getPage(2)).getTextContent()).items.some(i => i.str?.includes("EasyBox")));
+      await doc.destroy();
+    }
+  }
+}
+if (dependencies.LibreOffice) {
+  const { Document, Packer, Paragraph } = await import("docx");
+  const word = await Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph("EasyBox 文档验证")] }] }));
+  const { job } = await submitAndWait("office2pdf", [new File([word], "office.docx")]);
+  check("Office conversion", job.status === "done", job.error);
+  if (job.status === "done") {
+    batch2Spent += 3;
+    const result = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+    const { PDFDocument } = await import("pdf-lib");
+    check("Office PDF readable", result.ok && (await PDFDocument.load(await result.arrayBuffer())).getPageCount() === 1);
+  }
+} else console.log("SKIP  LibreOffice 未安装");
 // ---------- 10e. 视频转字幕（whisper 引擎+模型齐备才跑；3s 正弦音可能无语音，识别为空也算链路通过）----------
 {
-  const cands = [process.env.WHISPER_PATH, path.join(process.cwd(), "bin", "whisper-cli"), path.join(process.cwd(), "models", "whisper-cli")].filter(Boolean);
-  const hasBin = cands.some((p) => fs.existsSync(p));
-  const hasModel = fs.existsSync(path.join(process.cwd(), "models", "ggml-small.bin"));
+  const hasBin = dependencies["Whisper 程序"];
+  const hasModel = dependencies["Whisper 模型"];
   if (!hasBin || !hasModel) {
     console.log("SKIP  视频转字幕（缺 whisper 引擎或 ggml-small.bin，Docker 构建自带）");
   } else {
@@ -613,6 +714,21 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
     const listed = await api("/api/jobs?limit=5", {}, anonCookie);
     const listedData = await listed.json();
     check("anonymous history visible", listed.ok && (listedData.jobs ?? []).some((j) => j.id === freeData.jobId));
+    const payload = JSON.stringify({ key: recoveryKey });
+    const confirm = await api("/api/auth/card", { method: "POST", body: payload }, anonCookie);
+    check("trial recovery needs confirmation", confirm.status === 409);
+    const recovered = await api("/api/auth/card", { method: "POST", headers: { "X-Transfer-Trial": "yes" }, body: payload }, anonCookie);
+    check("trial recovery keeps card identity", recovered.ok && (await recovered.json()).user.id === guestId);
+    check("trial job follows confirmed account", (await api(`/api/jobs/${freeData.jobId}`, {}, guestCookie)).ok &&
+      (await api(`/api/jobs/${freeData.jobId}`, {}, anonCookie)).status === 404);
+    const trial = await api("/api/jobs", { method: "POST", body: freeFd });
+    const trialCookie = trial.headers.getSetCookie()[0].split(";")[0];
+    const trialId = (await trial.json()).jobId;
+    const switched = await api("/api/auth/login", { method:"POST", headers:{"X-Transfer-Trial":"yes"},
+      body: JSON.stringify({username:email,password:"my-secret-2"}) }, trialCookie);
+    check("trial job follows login", switched.ok && (await pollJob(trialId, userCookie)).status === "done");
+    const filtered = await (await api("/api/jobs?limit=1&tool=image-watermark&status=done", {}, userCookie)).json();
+    check("task filters & pagination", filtered.more && filtered.jobs.length === 1 && filtered.jobs[0].tool === "image-watermark");
   }
 }
 // ---------- 14. 渠道归因统计（?ref 注册来源 + 卡密投放渠道）----------

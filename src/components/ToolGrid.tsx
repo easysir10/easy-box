@@ -17,7 +17,7 @@ const ACCESS_ORDER: Record<ToolAccess, number> = { free: 0, preview: 1, paid: 2 
 
 function matchesQuery(t: ToolDef, q: string) {
   if (!q) return true;
-  return toolSearchText(t).includes(q);
+  return toolSearchText(t).replace(/\s+/g, "").includes(q.replace(/\s+/g, ""));
 }
 
 export default function ToolGrid({
@@ -29,9 +29,30 @@ export default function ToolGrid({
 }) {
   const [category, setCategory] = useState<"all" | ToolCategory>("all");
   const [query, setQuery] = useState("");
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [saveError, setSaveError] = useState(false);
+  function toggle(id: string) {
+    const next = favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id];
+    try {
+      localStorage.setItem("tb:favorites", JSON.stringify(next));
+      setFavorites(next);
+      setSaveError(false);
+      window.dispatchEvent(new Event("tb:favorites"));
+    } catch { setSaveError(true); }
+  }
+  function search(value: string) {
+    setCategory("all");
+    setQuery(value);
+    window.dispatchEvent(new CustomEvent("tb:grid-search", { detail: value }));
+  }
 
   useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("tb:favorites") || "[]");
+      if (Array.isArray(saved)) setFavorites(saved);
+    } catch { /* 没有本机收藏 */ }
     const onSearch = (e: Event) => {
+      setCategory("all");
       const value = (e as CustomEvent<string>).detail;
       if (typeof value === "string") setQuery(value);
     };
@@ -83,8 +104,7 @@ export default function ToolGrid({
   }, [filterable, category, filtered]);
 
   function resetFilters() {
-    setCategory("all");
-    setQuery("");
+    search("");
   }
 
   return (
@@ -143,14 +163,14 @@ export default function ToolGrid({
               </svg>
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => search(e.target.value)}
                 placeholder="搜索工具…"
                 className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-8 text-[13px] text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
               />
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => search("")}
                   aria-label="清空搜索"
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-600"
                 >
@@ -170,6 +190,7 @@ export default function ToolGrid({
         </div>
       )}
 
+      {saveError && <p role="alert" className="text-sm text-red-700">无法保存收藏，请允许本机存储。</p>}
       {filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white py-14 text-center">
           <p className="text-[14px] text-slate-500">
@@ -208,7 +229,13 @@ export default function ToolGrid({
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
                   {group.items.map((t) =>
                     t.enabled ? (
-                      <ToolCard key={t.id} tool={t} />
+                      <div key={t.id} className="relative min-w-0">
+                        <ToolCard tool={t} />
+                        <button onClick={() => toggle(t.id)} aria-label={`收藏${t.name}`} aria-pressed={favorites.includes(t.id)}
+                          className="absolute right-1 top-1/2 h-10 w-10 -translate-y-1/2 rounded-lg text-xl text-slate-500 hover:bg-slate-100 aria-pressed:text-amber-600">
+                          {favorites.includes(t.id) ? "★" : "☆"}
+                        </button>
+                      </div>
                     ) : (
                       <UpcomingCard key={t.id} tool={t} />
                     )
@@ -228,7 +255,7 @@ function ToolCard({ tool: t }: { tool: ToolDef }) {
   return (
     <Link
       href={`/tools/${t.id}`}
-      className={`group flex items-start gap-3 rounded-xl border border-slate-200/80 border-l-[3px] bg-white px-3.5 py-3 transition hover:-translate-y-px hover:border-slate-300 hover:shadow-sm ${accessAccentClass(t)}`}
+      className={`group flex items-start gap-3 rounded-xl border border-slate-200/80 border-l-[3px] bg-white pl-3.5 pr-12 py-3 transition hover:-translate-y-px hover:border-slate-300 hover:shadow-sm ${accessAccentClass(t)}`}
     >
       <span
         className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${theme.iconBg} ${theme.iconText}`}

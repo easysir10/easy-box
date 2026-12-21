@@ -3,6 +3,7 @@ import path from "path";
 import { getJob, awardFirstTaskBonus, failJob, updateJob } from "./store";
 import { jobOutputDir, jobUploadDir, listOutputFiles, UPLOAD_DIR } from "./files";
 import { processTool } from "./processors";
+import { assertJobQuality } from "./quality";
 
 const MAX_CONCURRENT = Math.max(1, Number(process.env.JOB_CONCURRENCY || 2));
 const pending: string[] = [];
@@ -39,8 +40,8 @@ async function runJob(jobId: string) {
       params: job.params ?? {},
       files: job.files.map((f) => ({ name: f.name, path: path.join(UPLOAD_DIR, jobId, f.name) })),
     });
+    await assertJobQuality(job.tool, job.params ?? {}, outputDir, job.id);
     const outputs = listOutputFiles(outputDir);
-    if (!outputs.length) throw new Error("未生成有效输出，请检查上传文件");
     await updateJob(jobId, {
       status: "done",
       outputs,

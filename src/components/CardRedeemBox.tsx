@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { submitCard } from "@/lib/redeem";
 
 export default function CardRedeemBox({
   compact = false,
   onSuccess,
 }: {
   compact?: boolean;
-  onSuccess?: () => void;
+  onSuccess?: (notice: string) => void;
 }) {
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,11 +19,7 @@ export default function CardRedeemBox({
     setBusy(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/auth/card", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: key.trim() }),
-      });
+      const r = await submitCard(key);
       const d = (await r.json()) as {
         credited?: number;
         guestCreated?: boolean;
@@ -44,7 +41,8 @@ export default function CardRedeemBox({
             : `兑换成功，到账 ${d.credited} 点`,
       });
       window.dispatchEvent(new Event("tb:refresh"));
-      onSuccess?.();
+      onSuccess?.(d.guestRecovered ? "已找回临时账号，试用任务已转入。" :
+        `到账 ${d.credited} 点。${d.guestCreated ? "请保管卡密，换设备时凭卡密找回。" : ""}`);
     } catch {
       setMsg({ ok: false, text: "网络异常，请重试" });
     } finally {
@@ -61,7 +59,8 @@ export default function CardRedeemBox({
           onKeyDown={(e) => {
             if (e.key === "Enter") void redeem();
           }}
-          placeholder="输入卡密，例如 EB-XXXX-XXXX-XXXX"
+          aria-label="兑换或找回卡密账号"
+          placeholder="输入新卡密或找回已有卡密账号"
           className="h-10 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-[13.5px] outline-none focus:border-sky-400 focus:ring-2 focus:ring-sky-500/15"
         />
         <button

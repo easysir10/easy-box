@@ -5,6 +5,8 @@ import Link from "next/link";
 import { formatPrice, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
 
 type Stats = {
+  trials: number;
+  guests: number;
   last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
   dependencies: Record<string, boolean>;
   users: number;
@@ -424,6 +426,7 @@ export default function AdminClient() {
             <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
               {stats.users}
             </p>
+            <p className="mt-2 text-xs text-slate-500">另有试用 {stats.trials} · 其他临时账号 {stats.guests}</p>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
             <p className="text-[13px] text-slate-400">用户剩余点数</p>
@@ -732,7 +735,7 @@ export default function AdminClient() {
               <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
                 <tr>
                   <th className="py-2.5 pr-4 font-medium">渠道</th>
-                  <th className="py-2.5 pr-4 font-medium">注册用户</th>
+                  <th className="py-2.5 pr-4 font-medium">账号（不含试用）</th>
                   <th className="py-2.5 pr-4 font-medium">已兑换卡密</th>
                   <th className="py-2.5 pr-4 font-medium">已付订单</th>
                   <th className="py-2.5 font-medium">收入</th>

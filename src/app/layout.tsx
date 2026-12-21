@@ -26,7 +26,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-9 sm:px-8 sm:py-12">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-9 pb-24 sm:px-8 sm:py-12">
           {children}
         </main>
 

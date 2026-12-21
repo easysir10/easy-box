@@ -66,5 +66,6 @@ export function listOutputFiles(dir: string): { name: string; size: number }[] {
     .map((name) => ({ name, p: path.join(dir, name) }))
     .filter((e) => fs.statSync(e.p).isFile())
     .map((e) => ({ name: e.name, size: fs.statSync(e.p).size }))
-    .sort((a, b) => a.name.localeCompare(b.name, "zh"));
+    .sort((a, b) => Number(b.name.endsWith(".zip")) - Number(a.name.endsWith(".zip")) ||
+      a.name.localeCompare(b.name, "zh", { numeric: true }));
 }

@@ -60,8 +60,8 @@ export const TOOLS: ToolDef[] = [
     name: "视频压缩",
     emoji: "🎬",
     category: "media",
-    tagline: "微信发不出去？压到能发为止",
-    desc: "输出 MP4(H.264+AAC)，兼容微信/QQ/网盘传输，可选压缩强度",
+    tagline: "可按画质压缩，也可压到指定大小",
+    desc: "输出 MP4(H.264+AAC)，可按压缩强度处理，也可指定目标大小（如 20MB）",
     cost: 2,
     accept: "video/*",
     multiple: false,
@@ -69,15 +69,38 @@ export const TOOLS: ToolDef[] = [
     maxSizeMB: 300,
     params: [
       {
+        key: "mode",
+        label: "压缩方式",
+        type: "select",
+        default: "level",
+        options: [
+          { value: "level", label: "按画质强度" },
+          { value: "target", label: "压到指定大小" },
+        ],
+      },
+      {
         key: "level",
         label: "压缩强度",
         type: "select",
         default: "balanced",
+        showIf: { key: "mode", equals: "level" },
         options: [
           { value: "high", label: "高清优先（体积略大）" },
           { value: "balanced", label: "均衡（推荐）" },
           { value: "extreme", label: "极限压缩（画质有损）" },
         ],
+      },
+      {
+        key: "targetMB",
+        label: "目标大小（MB）",
+        type: "number",
+        default: 20,
+        min: 5,
+        max: 200,
+        step: 1,
+        required: true,
+        showIf: { key: "mode", equals: "target" },
+        help: "如微信发送可先试 20 或 25；无法达到时会提示提高目标或缩短视频",
       },
     ],
     enabled: true,
@@ -488,6 +511,17 @@ export const TOOLS: ToolDef[] = [
     maxTotalMB: 100,
     params: [
       { key: "targetKB", label: "目标大小（KB）", type: "number", default: 50, min: 5, max: 2000, step: 5, required: true, help: "如报名系统要求不超过 50KB 就填 50" },
+      {
+        key: "keepPixels",
+        label: "保持像素尺寸",
+        type: "select",
+        default: "off",
+        options: [
+          { value: "off", label: "必要时缩小尺寸" },
+          { value: "on", label: "保持宽高，只降画质" },
+        ],
+        help: "报名系统若同时限制像素和 KB，请选保持宽高",
+      },
     ],
     enabled: true,
     phase: 1,
@@ -596,6 +630,24 @@ export const TOOLS: ToolDef[] = [
 
   // ---- 二期 / 三期占位（后台可随时启用新模块）----
   {
+    id: "pdf-compress",
+    name: "PDF 压缩",
+    emoji: "🗜️",
+    category: "pdf",
+    tagline: "压到指定大小，方便上传",
+    desc: "降低 PDF 中的图片分辨率以满足上传限制，保留页数。请保留原件，含签名、表单的文档不建议转换。",
+    cost: 2,
+    accept: "application/pdf,.pdf",
+    multiple: false,
+    maxFiles: 1,
+    maxSizeMB: 100,
+    params: [
+      { key: "targetMB", label: "目标大小（MB）", type: "number", default: 10, min: 1, max: 100, step: 1, required: true },
+    ],
+    enabled: true,
+    phase: 3,
+  },
+  {
     id: "pdf2word",
     name: "PDF 转 Word",
     emoji: "📝",
@@ -649,7 +701,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪪",
     category: "image",
     tagline: "AI 换底色 / 一寸二寸排版",
-    desc: "AI 智能抠图换底色，输出一寸/二寸/小二寸标准照与六寸排版照，可一次出多种规格或底色；照片 24 小时后自动删除。预览免费，下载高清需解锁",
+    desc: "AI 换底色并按一寸/二寸或自定义像素出图，可限制 KB、生成六寸排版和规格检查。报名要求请自行核对。预览免费，下载高清需解锁",
     cost: 0,
     previewFree: true,
     unlockCost: 4,
@@ -668,8 +720,13 @@ export const TOOLS: ToolDef[] = [
           { value: "2inch", label: "二寸 413×579（签证/职称）" },
           { value: "s2inch", label: "小二寸 413×531（部分考试/护照）" },
           { value: "all", label: "三种规格都出（一寸+二寸+小二寸）" },
+          { value: "custom", label: "自定义像素" },
         ],
       },
+      { key: "customW", label: "自定义宽度（像素）", type: "number", default: 295, min: 80, max: 2000, step: 1, showIf: { key: "spec", equals: "custom" } },
+      { key: "customH", label: "自定义高度（像素）", type: "number", default: 413, min: 80, max: 2000, step: 1, showIf: { key: "spec", equals: "custom" } },
+      { key: "minKB", label: "最小大小（KB）", type: "number", default: 0, min: 0, max: 2000, step: 1 },
+      { key: "targetKB", label: "最大大小（KB）", type: "number", default: 0, min: 0, max: 2000, step: 1, help: "上下限填 0 表示不限。只调整电子照画质，保持像素；不对排版照限大小。" },
       {
         key: "bg",
         label: "背景色",
@@ -702,7 +759,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪄",
     category: "image",
     tagline: "一键去背景，出透明底 PNG",
-    desc: "AI 自动识别主体并去除背景，批量输出透明底 PNG 或白底 JPG（电商白底图/素材制作）。预览免费，下载高清需解锁",
+    desc: "AI 去背景，可统一成 800/1000 电商主图画布，批量输出透明底 PNG 或白底 JPG。预览免费，下载高清需解锁",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -722,6 +779,20 @@ export const TOOLS: ToolDef[] = [
           { value: "white", label: "白底 JPG" },
         ],
       },
+      {
+        key: "canvas",
+        label: "统一画布",
+        type: "select",
+        default: "original",
+        options: [
+          { value: "original", label: "保持原构图" },
+          { value: "800", label: "电商主图 800×800" },
+          { value: "1000", label: "电商主图 1000×1000" },
+          { value: "custom", label: "自定义方形主图" },
+        ],
+      },
+      { key: "side", label: "画布边长（像素）", type: "number", default: 1200, min: 300, max: 2000, showIf: { key: "canvas", equals: "custom" } },
+      { key: "margin", label: "主图单侧留白（%）", type: "range", default: 5, min: 0, max: 30, step: 1, help: "选方形画布时，按主体长边等比缩放并居中。原构图不调整。" },
     ],
     enabled: true,
     phase: 2,
@@ -822,21 +893,18 @@ export function getTool(id: string): ToolDef | null {
 
 /** 首页推荐：优先展示能直接完成一件事的主力工具 */
 export const FEATURED_TOOL_IDS = [
-  "idphoto",
-  "image-matting",
-  "video-compress",
-  "ocr",
+  "image-merge",
   "pdf2word",
   "video-subtitle",
 ] as const;
 
 export const HOME_SCENES: { title: string; desc: string; toolId: string }[] = [
-  { title: "考试报名照片", desc: "换底色、一寸二寸、打印排版", toolId: "idphoto" },
+  { title: "考试报名照片", desc: "换底色、固定像素与 KB 区间", toolId: "idphoto" },
   { title: "报名照压到指定大小", desc: "压到 20KB、50KB 等限制", toolId: "image-shrink" },
   { title: "视频太大发不出去", desc: "压缩成更小的 MP4", toolId: "video-compress" },
-  { title: "商品图去背景", desc: "透明底或白底批量抠图", toolId: "image-matting" },
+  { title: "电商商品主图", desc: "批量白底、居中与统一留白", toolId: "image-matting" },
   { title: "图片转文字", desc: "截图识别，导出 TXT / Excel", toolId: "ocr" },
-  { title: "PDF 转 Word", desc: "提取文字层，生成可编辑文档", toolId: "pdf2word" },
+  { title: "PDF 上传超限", desc: "压到指定 MB，检查页数", toolId: "pdf-compress" },
 ];
 
 const TOOL_KEYWORDS: Record<string, string[]> = {
@@ -851,6 +919,7 @@ const TOOL_KEYWORDS: Record<string, string[]> = {
   "pdf-split": ["拆分pdf", "提取页"],
   img2pdf: ["图片转pdf", "交作业", "扫描件"],
   "pdf-stamp": ["页码", "pdf水印"],
+  "pdf-compress": ["pdf压缩", "pdf太大", "上传限制"],
   "image-compress": ["图片压缩", "照片太大"],
   "image-watermark": ["加水印", "防盗图"],
   "image-rename": ["批量改名", "重命名"],
@@ -862,9 +931,9 @@ const TOOL_KEYWORDS: Record<string, string[]> = {
   pdf2word: ["pdf转word", "可编辑"],
   idphoto: ["证件照", "报名照", "一寸", "二寸", "换底色", "简历照"],
   "image-matting": ["抠图", "去背景", "白底图", "透明底", "商品白底"],
-  ocr: ["文字识别", "图片转文字", "截图识别", "转excel", "会议记录"],
+  ocr: ["文字识别", "图片转文字", "截图识别", "转excel"],
   office2pdf: ["word转pdf", "excel转pdf", "ppt转pdf"],
-  "video-subtitle": ["字幕", "语音转文字", "srt", "会议录音"],
+  "video-subtitle": ["字幕", "语音转文字", "srt", "会议录音", "会议记录"],
 };
 
 export function toolSearchText(tool: ToolDef): string {
@@ -877,9 +946,9 @@ export function unlockActionLabel(tool: Pick<ToolDef, "id" | "unlockCost">): str
   const cost = tool.unlockCost ?? 0;
   const action =
     tool.id === "idphoto"
-      ? "下载全部证件照及打印版"
+      ? "解锁无水印证件照"
       : tool.id === "image-matting"
-        ? "下载透明背景原图"
+        ? "解锁无水印抠图"
         : tool.id === "ocr"
           ? "导出完整文字及 Excel"
           : tool.id === "video-subtitle"
@@ -890,10 +959,10 @@ export function unlockActionLabel(tool: Pick<ToolDef, "id" | "unlockCost">): str
 
 export function nextToolsForFile(filename: string, currentId?: string): ToolDef[] {
   const name = filename.toLowerCase();
-  const ids = /\.(png|jpe?g|webp|gif|bmp)$/.test(name)
-    ? ["image-compress", "image-resize", "image-convert", "image-shrink", "image-watermark", "image-matting", "ocr", "img2pdf", "idphoto"]
+  const ids = /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(name)
+    ? ["image-shrink", "image-resize", "image-watermark", "image-rename", "image-compress", "image-convert", "image-matting", "ocr", "img2pdf", "idphoto"]
     : /\.pdf$/.test(name)
-      ? ["pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
+      ? ["pdf-compress", "pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
       : /\.(mp4|mov|mkv|avi|webm|m4v)$/.test(name)
         ? ["video-compress", "video-convert", "video-cut", "audio-extract", "gif-maker", "video-subtitle"]
         : /\.(mp3|m4a|wav|flac|ogg|aac)$/.test(name)
@@ -903,7 +972,7 @@ export function nextToolsForFile(filename: string, currentId?: string): ToolDef[
     .filter((id) => id !== currentId)
     .map((id) => getTool(id))
     .filter((t): t is ToolDef => !!t?.enabled)
-    .slice(0, 4);
+    .slice(0, 8);
 }
 
 /** 这些工具需要真正解码图片，而 sharp 预编译包不支持 iPhone HEIC：提交前拦截并给出明确提示。

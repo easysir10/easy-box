@@ -409,7 +409,7 @@ export async function queryLedgerBonus(userId: number, reason: string, ref: stri
 /** 同 IP 时间窗口内的注册数（注册赠送防薅羊毛：超过上限的注册不再送点） */
 export async function countRecentSignupsByIp(ip: string, windowMs: number): Promise<number> {
   const r = await queryOne<{ c: number }>(
-    "SELECT COUNT(*) AS c FROM users WHERE signup_ip = ? AND created_at > ?",
+    "SELECT COUNT(*) AS c FROM users WHERE role='user' AND LEFT(username,6) <> 'guest_' AND signup_ip = ? AND created_at > ?",
     [ip, Date.now() - windowMs]
   );
   return Number(r?.c ?? 0);
@@ -505,6 +505,28 @@ export async function createAnonGuest(extra?: { signupIp?: string }): Promise<Us
   return withTx((t) => insertGuestUser(t, { channel: "anon", signupIp: extra?.signupIp }));
 }
 
+// 旧版已兑换过卡密的试用账号可能仍标记为 anon，不能仅根据余额判定。
+const trialCondition = `role='user' AND LEFT(username,6)='guest_' AND channel='anon'
+  AND points=0 AND password_hash=? AND NOT EXISTS (SELECT 1 FROM point_ledger l WHERE l.user_id=users.id)`;
+
+export async function isTrial(user: User) {
+  return user.channel === "anon" && isGuestUsername(user.username) &&
+    !!(await queryOne(`SELECT id FROM users WHERE id=? AND ${trialCondition}`, [user.id, NO_PASSWORD_SENTINEL]));
+}
+
+/** 用户明确确认后只转移最近的免费任务，不合并账号、余额或付费记录。 */
+export async function transferTrialJobs(from: number, to: number) {
+  if (from === to) return;
+  await withTx(async (t) => {
+    const trial = await t.queryOne(`SELECT id FROM users WHERE id=? AND ${trialCondition} FOR UPDATE`,
+      [from, NO_PASSWORD_SENTINEL]);
+    if (!trial) return;
+    await t.query(`UPDATE jobs SET user_id=? WHERE user_id=? AND cost=0
+      AND COALESCE(finished_at,created_at)>=? AND NOT EXISTS
+      (SELECT 1 FROM job_unlocks u WHERE u.job_id=jobs.id)`, [to, from, Date.now() - 86400000]);
+  });
+}
+
 /**
  * 免注册兑换：为有效卡密自动创建临时账号（用户名 guest_ 开头，继承卡密投放渠道），
  * 整卡点数转入临时账号，卡密置为已使用。全部在同一事务内，卡密无效/已用过返回 null。
@@ -547,6 +569,8 @@ export async function redeemCard(
       cardRow.id,
     ]);
     const balance = await addPoints(userId, cardRow.points, "redeem", key, t);
+    await t.query(`UPDATE users SET channel=? WHERE id=? AND channel='anon' AND LEFT(username,6)='guest_'`,
+      [cardRow.channel || null, userId]);
     return { credited: cardRow.points, balance };
   });
 }
@@ -629,16 +653,16 @@ export async function listJobs(limit = 50): Promise<Job[]> {
   return rows.map(toJob);
 }
 
-export async function listJobsByUser(userId: number, limit = 20, tool?: string): Promise<Job[]> {
-  const rows = tool
-    ? await query<JobRow>(
-        "SELECT * FROM jobs WHERE user_id = ? AND tool = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        [userId, tool, limit]
-      )
-    : await query<JobRow>(
-        "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        [userId, limit]
-      );
+export async function listJobsByUser(userId: number, limit = 20, tool?: string, offset = 0, status?: string): Promise<Job[]> {
+  const args: unknown[] = [userId];
+  let where = "user_id = ?";
+  if (tool) { where += " AND tool = ?"; args.push(tool); }
+  if (status === "active") where += " AND status IN ('queued','processing')";
+  if (status === "done" || status === "failed") { where += " AND status = ?"; args.push(status); }
+  const rows = await query<JobRow>(
+    `SELECT * FROM jobs WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    [...args, limit, offset]
+  );
   return rows.map(toJob);
 }
 
@@ -868,6 +892,8 @@ export type ChannelStat = {
 };
 
 export type Stats = {
+  trials: number;
+  guests: number;
   last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
   users: number;
   pointsOutstanding: number;
@@ -891,7 +917,8 @@ export type Stats = {
 /** 渠道引流效果：按注册来源（闲鱼商品缩写等）聚合注册数 / 已兑换卡密数 / 已付订单与收入 */
 export async function channelStats(): Promise<ChannelStat[]> {
   const userRows = await query<{ channel: string; c: number }>(
-    "SELECT channel, COUNT(*) AS c FROM users WHERE channel IS NOT NULL AND channel != '' GROUP BY channel"
+    `SELECT channel, COUNT(*) AS c FROM users WHERE role='user' AND channel IS NOT NULL AND channel != ''
+      AND NOT (${trialCondition}) GROUP BY channel`, [NO_PASSWORD_SENTINEL]
   );
   const cardRows = await query<{ channel: string; c: number }>(
     "SELECT channel, COUNT(*) AS c FROM cards WHERE channel IS NOT NULL AND channel != '' AND status = 'used' GROUP BY channel"
@@ -929,8 +956,10 @@ export async function statsOverview(): Promise<Stats> {
   const [unlockAgg] = await query<{ spent: number }>(
     "SELECT COALESCE(-SUM(delta), 0) spent FROM point_ledger WHERE reason='unlock'"
   );
-  const [userAgg] = await query<{ c: number; p: number }>(
-    "SELECT COUNT(*) AS c, COALESCE(SUM(points), 0) AS p FROM users"
+  const [userAgg] = await query<{ c: number; p: number; trials: number; guests: number }>(
+    `SELECT SUM(LEFT(username,6)<>'guest_') c, SUM(LEFT(username,6)='guest_') guests,
+      SUM(CASE WHEN ${trialCondition} THEN 1 ELSE 0 END) trials,
+      COALESCE(SUM(points),0) p FROM users WHERE role='user'`, [NO_PASSWORD_SENTINEL]
   );
   const [cardAgg] = await query<{ c: number; p: number; avail: number }>(
     "SELECT COUNT(*) AS c, COALESCE(SUM(points), 0) AS p, COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS avail FROM cards"
@@ -957,6 +986,8 @@ export async function statsOverview(): Promise<Stats> {
   for (const t of toolRows) byTool[t.tool] = { total: Number(t.total), done: Number(t.done), failed: Number(t.failed) };
   return {
     users: Number(userAgg?.c ?? 0),
+    trials: Number(userAgg?.trials ?? 0),
+    guests: Number(userAgg?.guests ?? 0) - Number(userAgg?.trials ?? 0),
     pointsOutstanding: Number(userAgg?.p ?? 0),
     cards: Number(cardAgg?.c ?? 0),
     cardPointsOutstanding: Number(cardAgg?.p ?? 0),

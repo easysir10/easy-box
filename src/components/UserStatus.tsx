@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 
-type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean };
+type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean; isTrial?: boolean };
 
 const EMAIL_SUFFIXES = [
   "@qq.com",
@@ -53,6 +53,7 @@ export default function UserStatus() {
     task_bonus: "首次任务奖励",
     redeem: "卡密兑换",
     spend: "工具消费",
+    unlock: "解锁结果",
     refund: "失败退回",
     purchase: "在线购买",
     first_purchase_bonus: "首充加送",
@@ -167,14 +168,25 @@ export default function UserStatus() {
     }
   }
 
+  function loginHeaders() {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (user?.isTrial) {
+      if (!window.confirm("将本次试用近 24 小时的免费任务和预览转入登录的个人账号？取消将保留当前试用状态。")) return null;
+      headers["X-Transfer-Trial"] = "yes";
+    }
+    return headers;
+  }
+
   async function submitCodeLogin() {
     if (busy) return;
     setBusy(true);
     setErr("");
     try {
+      const headers = loginHeaders();
+      if (!headers) return;
       const r = await fetch("/api/auth/email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           code: emailCode.trim(),
@@ -203,9 +215,11 @@ export default function UserStatus() {
     setBusy(true);
     setErr("");
     try {
+      const headers = loginHeaders();
+      if (!headers) return;
       const r = await fetch("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ username: username.trim(), password }),
       });
       const d = (await r.json()) as { user?: UserInfo; error?: string };
@@ -270,7 +284,7 @@ export default function UserStatus() {
     return <div className="h-10 w-40 animate-pulse rounded-xl bg-slate-100" />;
   }
 
-  if (!user) {
+  if (!user || user.isTrial) {
     return (
       <div ref={wrapRef} className="relative flex items-center gap-2">
         <Link
@@ -285,7 +299,7 @@ export default function UserStatus() {
         >
           <span className="h-2 w-2 rounded-full bg-sky-500" />
           <span className="text-[13px] text-sky-700">{ONLINE_PURCHASE_ENABLED ? "充值 / 卡密兑换" : "卡密兑换"}</span>
-          <span className="rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">免注册</span>
+          <span className="hidden rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white sm:inline">{user?.isTrial ? "试用中" : "免注册"}</span>
         </Link>
         <button
           onClick={() => {

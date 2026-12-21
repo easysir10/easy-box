@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { submitCard } from "@/lib/redeem";
 import { formatPrice, getTool, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES } from "@/lib/pricing";
 
 type UserInfo = { id: number; username: string; points: number };
@@ -89,11 +90,7 @@ export default function RechargeClient({
     setRedeeming(true);
     setRedeemMsg(null);
     try {
-      const r = await fetch("/api/auth/card", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ key: key.trim() }),
-      });
+      const r = await submitCard(key);
       const d = (await r.json()) as {
         credited?: number;
         user?: UserInfo;
@@ -233,6 +230,7 @@ export default function RechargeClient({
       {/* 卡密兑换 */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-6">
         <h2 className="text-[17px] font-semibold text-slate-900">卡密兑换</h2>
+        <p className="mt-2 text-sm text-slate-600">找回已有卡密账号：未登录或试用时，输入原卡密。已登录其他正式账号请先退出。</p>
         <p className="mt-1 text-[13px] text-slate-400">
           {user ? (
             <>

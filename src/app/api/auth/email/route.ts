@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import { clientIp, makeSessionToken, NO_PASSWORD_SENTINEL, publicUser, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
+import { clientIp, NO_PASSWORD_SENTINEL, publicUser, switchAccount } from "@/lib/auth";
 import { isValidEmail, normalizeEmail } from "@/lib/email";
 import {
   countRecentSignupsByIp,
@@ -64,7 +63,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "账号已被禁用" }, { status: 403 });
   }
 
-  const store = await cookies();
-  store.set(USER_COOKIE, makeSessionToken(user.id), sessionCookieOptions());
+  await switchAccount(req, user);
   return NextResponse.json({ user: publicUser(user), created, bonus, taskBonus: await getTaskBonusPoints() });
 }

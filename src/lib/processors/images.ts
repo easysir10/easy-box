@@ -8,6 +8,17 @@ import { buildWatermarkSvg, type WatermarkPosition } from "../watermarkSvg";
 
 sharp.cache(false);
 
+async function deliverImages(entries: { name: string; buffer: Buffer }[], archive: string) {
+  await makeZip(entries, archive);
+  // 保留原 ZIP 下载，同时为预览、手机保存与站内接续提供单图。
+  for (const [i, entry] of entries.entries()) {
+    const ext = path.extname(entry.name).toLowerCase();
+    if (!/^\.(png|jpg|jpeg|webp|avif)$/.test(ext)) continue;
+    const name = `${i + 1}_${path.basename(entry.name).slice(-85)}`;
+    await fs.promises.writeFile(path.join(path.dirname(archive), name), entry.buffer);
+  }
+}
+
 type ColorKey = "white" | "black" | "red";
 const COLORS: Record<ColorKey, string> = { white: "#ffffff", black: "#111111", red: "#e11d48" };
 
@@ -52,7 +63,7 @@ export async function compressImages(ctx: ProcessCtx): Promise<void> {
     }
     entries.push({ name: uniqueName(used, `${base}_压缩.${ext}`), buffer: buf });
   }
-  await makeZip(entries, path.join(ctx.outputDir, "压缩打包.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "压缩打包.zip"));
 }
 
 export async function watermarkImages(ctx: ProcessCtx): Promise<void> {
@@ -84,7 +95,7 @@ export async function watermarkImages(ctx: ProcessCtx): Promise<void> {
     const { base } = splitBase(f.name);
     entries.push({ name: uniqueName(used, `${base}_水印.jpg`), buffer: buf });
   }
-  await makeZip(entries, path.join(ctx.outputDir, "加水印打包.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "加水印打包.zip"));
 }
 
 export async function renameImages(ctx: ProcessCtx): Promise<void> {
@@ -143,12 +154,13 @@ export async function convertImages(ctx: ProcessCtx): Promise<void> {
     }
     entries.push({ name: uniqueName(used, `${splitBase(f.name).base}.${ext}`), buffer: buf });
   }
-  await makeZip(entries, path.join(ctx.outputDir, "格式转换.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "格式转换.zip"));
 }
 
 /** 图片压到指定大小：质量递减 + 必要时缩尺寸，直到不超过目标 KB */
 export async function shrinkToSize(ctx: ProcessCtx): Promise<void> {
   const targetKB = clampInt(ctx.params.targetKB, 5, 2000, 50);
+  const keepPixels = String(ctx.params.keepPixels) === "on";
   const target = targetKB * 1024;
   const entries: { name: string; buffer: Buffer }[] = [];
   const used = new Set<string>();
@@ -163,17 +175,27 @@ export async function shrinkToSize(ctx: ProcessCtx): Promise<void> {
       if (out.length <= target) break;
       quality -= 8;
       if (quality < 24) {
+        if (keepPixels) break;
         width = Math.max(80, Math.floor(width * 0.8));
         data = await sharp(data).resize({ width }).toBuffer();
         quality = 80;
       }
     }
     if (!out || out.length > target) {
-      throw new Error(`无法压到 ${targetKB}KB 以内，请尝试缩小图片尺寸`);
+      throw new Error(
+        keepPixels
+          ? `在保持像素尺寸的前提下无法压到 ${targetKB}KB，请提高目标大小或允许缩小尺寸`
+          : `无法压到 ${targetKB}KB 以内，请尝试缩小图片尺寸`
+      );
+    }
+    if (keepPixels) {
+      const before = await sharp(data).metadata();
+      const after = await sharp(out).metadata();
+      if (before.width !== after.width || before.height !== after.height) throw new Error("压缩后像素尺寸不符");
     }
     entries.push({ name: uniqueName(used, `${splitBase(f.name).base}_${targetKB}KB.jpg`), buffer: out });
   }
-  await makeZip(entries, path.join(ctx.outputDir, "指定大小压缩.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "指定大小压缩.zip"));
 }
 
 /** 批量改尺寸：宽高都填 → 裁切/留白；只填一边 → 等比缩放 */
@@ -213,7 +235,7 @@ export async function resizeImages(ctx: ProcessCtx): Promise<void> {
     }
     entries.push({ name: uniqueName(used, `${splitBase(f.name).base}${suffix}.${ext}`), buffer: buf });
   }
-  await makeZip(entries, path.join(ctx.outputDir, "改尺寸打包.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "改尺寸打包.zip"));
 }
 
 /** 图片拼接：纵向长图 / 横向拼接，按最小边统一尺寸后逐张排布 */
@@ -324,7 +346,7 @@ export async function splitImage(ctx: ProcessCtx): Promise<void> {
     fs.writeFileSync(path.join(ctx.outputDir, entries[0]!.name), entries[0]!.buffer);
     return;
   }
-  await makeZip(entries, path.join(ctx.outputDir, "切图打包.zip"));
+  await deliverImages(entries, path.join(ctx.outputDir, "切图打包.zip"));
 }
 
 /** zip 内重名会静默覆盖丢文件：重名时追加 -2/-3 序号 */

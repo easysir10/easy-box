@@ -5,6 +5,7 @@ import { tessdataAvailable } from "./ai/ocr";
 import { whisperReady } from "./ai/whisper";
 import { FFMPEG } from "./processors/ffmpeg";
 import { resolveSoffice } from "./processors/office";
+import { resolveGhostscript } from "./processors/pdfcompress";
 
 function executable(bin: string) {
   const dirs = path.dirname(bin) === "." ? (process.env.PATH ?? "").split(path.delimiter) : [""];
@@ -26,6 +27,7 @@ export function dependencies() {
   return {
     FFmpeg: executable(FFMPEG),
     LibreOffice: executable(resolveSoffice()),
+    Ghostscript: !!resolveGhostscript(),
     "抠图模型": mattingModelAvailable(),
     "OCR 语言包": tessdataAvailable(),
     "Whisper 程序": !!whisper.bin && executable(whisper.bin),
@@ -41,5 +43,6 @@ export function missingDependencies(id: string, category: string) {
   if (id === "office2pdf") required.push("LibreOffice");
   if (id === "image-matting" || id === "idphoto") required.push("抠图模型");
   if (id === "ocr") required.push("OCR 语言包");
+  if (id === "pdf-compress") required.push("Ghostscript");
   return [...new Set(required)].filter((key) => !checks[key]);
 }

@@ -7,6 +7,7 @@ import { runOcr } from "./ocr";
 import { convertOfficeToPdf } from "./office";
 import { transcribeSubtitle } from "./subtitle";
 import { convertPdfToWord } from "./pdf2word";
+import { compressPdf } from "./pdfcompress";
 
 export type ProcessCtx = {
   inputDir: string;
@@ -37,6 +38,8 @@ export async function processTool(toolId: string, ctx: ProcessCtx): Promise<void
       return splitPdf(ctx);
     case "pdf-stamp":
       return stampPdf(ctx);
+    case "pdf-compress":
+      return compressPdf(ctx);
     case "img2pdf":
       return imagesToPdf(ctx);
     case "image-compress":

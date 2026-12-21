@@ -29,6 +29,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const unlocked = preview ? await isJobUnlocked(job.id) : undefined;
   return NextResponse.json({
     id: job.id,
+    tool: job.tool,
+    retry: job.status === "failed" && job.files.length ? { files: job.files, params: job.params } : undefined,
     status: job.status,
     error: job.error,
     cost: job.cost,

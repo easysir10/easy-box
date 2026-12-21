@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { clientIp, currentUser, makeSessionToken, publicUser, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
-import { findCardByKey, findUserById, isGuestUsername, redeemCard, redeemCardForNewGuest } from "@/lib/store";
+import { clientIp, currentUser, makeSessionToken, publicUser, sessionCookieOptions, switchAccount, USER_COOKIE } from "@/lib/auth";
+import { findCardByKey, findUserById, isGuestUsername, isTrial, redeemCard, redeemCardForNewGuest } from "@/lib/store";
 import { rateLimit } from "@/lib/rateLimit";
 
 /** 卡密兑换限流：同 IP 每小时 30 次，防高频探测卡密/打挂数据库 */
@@ -25,17 +25,24 @@ export async function POST(req: Request) {
 
   const user = await currentUser();
 
-  if (user) {
+  const trial = user && await isTrial(user);
+  if (trial && req.headers.get("X-Transfer-Trial") !== "yes") {
+    const prior = await findCardByKey(key);
+    if (prior?.status === "used") {
+      return NextResponse.json({ confirmTransfer: true, error: "如需找回已有卡密账号，请确认切换" }, { status: 409 });
+    }
+  }
+  if (user && (!trial || req.headers.get("X-Transfer-Trial") !== "yes")) {
     const result = await redeemCard(key, user.id);
     if (!result) return NextResponse.json({ error: "卡密不存在、已使用或已被禁用" }, { status: 404 });
-    return NextResponse.json({ credited: result.credited, user: { ...publicUser(user), points: result.balance } });
+    return NextResponse.json({ credited: result.credited, guestCreated: !!trial, user: { ...publicUser(user), points: result.balance } });
   }
 
   const card = await findCardByKey(key);
   if (!card) return NextResponse.json({ error: "卡密不存在、已使用或已被禁用" }, { status: 404 });
 
   // 有效卡密：自动创建临时账号（免注册），点数即时到账并登录
-  if (card.status === "active") {
+  if (!user && card.status === "active") {
     const result = await redeemCardForNewGuest(key, { signupIp: clientIp(req) });
     if (!result) return NextResponse.json({ error: "卡密不存在、已使用或已被禁用" }, { status: 404 });
     const store = await cookies();
@@ -51,8 +58,7 @@ export async function POST(req: Request) {
   if (card.status === "used" && card.redeemedBy) {
     const owner = await findUserById(card.redeemedBy);
     if (owner && owner.status === "active" && isGuestUsername(owner.username)) {
-      const store = await cookies();
-      store.set(USER_COOKIE, makeSessionToken(owner.id), sessionCookieOptions());
+      await switchAccount(req, owner);
       return NextResponse.json({ credited: 0, guestRecovered: true, user: publicUser(owner) });
     }
   }

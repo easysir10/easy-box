@@ -23,6 +23,8 @@ COPY scripts/download-models.mjs ./scripts/
 RUN npm ci --ignore-scripts && node scripts/copy-pdf-worker.mjs
 # 模型下载放在 COPY . . 之前，避免改业务代码就让 650MB 模型层失效
 RUN node scripts/download-models.mjs || echo "warn: 模型下载失败，AI 工具将提示未就绪"
+RUN apt-get update && apt-get install -y --no-install-recommends ghostscript \
+    && rm -rf /var/lib/apt/lists/*
 COPY . .
 # NEXT_PUBLIC_* 在构建期固化：发布流水线经 build-args 注入正式域名（robots/sitemap 用）
 ARG NEXT_PUBLIC_SITE_URL=http://localhost:3000
