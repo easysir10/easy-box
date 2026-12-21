@@ -116,10 +116,19 @@ function drawWatermarkedPdfBase(
 function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }) {
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
   const zoomRef = useRef(1);
+  const offsetRef = useRef({ x: 0, y: 0 });
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const draggingRef = useRef(false);
+  const movedRef = useRef(0);
+
+  const setOffsetSynced = (o: { x: number; y: number }) => {
+    offsetRef.current = o;
+    setOffset(o);
+  };
 
   const clampOffsetFor = (z: number, o: { x: number; y: number }) => {
     const el = wrapperRef.current;
@@ -137,7 +146,11 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
     const nz = Math.min(8, Math.max(0.5, z));
     zoomRef.current = nz;
     setZoom(nz);
-    setOffset((o) => (resetOffset || nz === 1 ? { x: 0, y: 0 } : clampOffsetFor(nz, { x: (o.x * nz) / prev, y: (o.y * nz) / prev })));
+    if (resetOffset || nz === 1) {
+      setOffsetSynced({ x: 0, y: 0 });
+      return;
+    }
+    setOffsetSynced(clampOffsetFor(nz, { x: (offsetRef.current.x * nz) / prev, y: (offsetRef.current.y * nz) / prev }));
   }
 
   const zoomToActual = () => {
@@ -150,8 +163,11 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
   // 新预览图重置缩放
   useEffect(() => {
     zoomRef.current = 1;
+    offsetRef.current = { x: 0, y: 0 };
     setZoom(1);
     setOffset({ x: 0, y: 0 });
+    setDragging(false);
+    draggingRef.current = false;
   }, [state.url]);
 
   // Ctrl/⌘ + 滚轮缩放（需要非被动监听才能阻止页面缩放/滚动）
@@ -169,16 +185,28 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
   }, [state.url]);
 
   const onViewportPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (zoom <= 1) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+    if (e.button !== 0 || zoomRef.current <= 1) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // 个别浏览器对已释放的 pointer 抛错，忽略即可
+    }
+    draggingRef.current = true;
+    setDragging(true);
+    movedRef.current = 0;
+    dragRef.current = { x: e.clientX, y: e.clientY, ox: offsetRef.current.x, oy: offsetRef.current.y };
   };
   const onViewportPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
-    if (!d) return;
-    setOffset(clampOffsetFor(zoom, { x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y }));
+    if (!d || !draggingRef.current) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    movedRef.current = Math.max(movedRef.current, Math.abs(dx) + Math.abs(dy));
+    setOffsetSynced(clampOffsetFor(zoomRef.current, { x: d.ox + dx, y: d.oy + dy }));
   };
-  const onViewportPointerUp = () => {
+  const endDrag = () => {
+    draggingRef.current = false;
+    setDragging(false);
     dragRef.current = null;
   };
 
@@ -195,9 +223,10 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
         ref={viewportRef}
         onPointerDown={onViewportPointerDown}
         onPointerMove={onViewportPointerMove}
-        onPointerUp={onViewportPointerUp}
-        onPointerCancel={onViewportPointerUp}
-        className="flex justify-center overflow-hidden rounded-xl bg-slate-100 p-3"
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        className={`flex justify-center overflow-hidden rounded-xl bg-slate-100 p-3 ${zoom > 1 ? "touch-none" : ""}`}
       >
         <div
           ref={wrapperRef}
@@ -205,15 +234,27 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
           style={{
             transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
             transformOrigin: "center",
-            cursor: zoom > 1 ? "grab" : "default",
+            cursor: dragging ? "grabbing" : zoom > 1 ? "grab" : "default",
           }}
-          onDoubleClick={() => (zoom === 1 ? applyZoom(2) : applyZoom(1, true))}
+          onDragStart={(e) => e.preventDefault()}
+          onDoubleClick={() => {
+            // 拖动后的松手可能紧跟一次双击，移动过的拖动不当作双击
+            if (movedRef.current > 6) return;
+            if (zoom === 1) applyZoom(2);
+            else applyZoom(1, true);
+          }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={state.url} alt="效果预览" className={`block max-w-full ${imgClass}`} draggable={false} />
           {state.overlay && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={state.overlay.url} alt="水印效果" className="absolute" style={overlayStyle(state.overlay)} />
+            <img
+              src={state.overlay.url}
+              alt="水印效果"
+              className="absolute"
+              style={overlayStyle(state.overlay)}
+              draggable={false}
+            />
           )}
         </div>
       </div>
