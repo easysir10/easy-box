@@ -5,6 +5,8 @@ import { makeIdPhoto } from "./idphoto";
 import { mattingImages } from "./matting";
 import { runOcr } from "./ocr";
 import { convertOfficeToPdf } from "./office";
+import { transcribeSubtitle } from "./subtitle";
+import { convertPdfToWord } from "./pdf2word";
 
 export type ProcessCtx = {
   inputDir: string;
@@ -61,6 +63,10 @@ export async function processTool(toolId: string, ctx: ProcessCtx): Promise<void
       return runOcr(ctx);
     case "office2pdf":
       return convertOfficeToPdf(ctx);
+    case "video-subtitle":
+      return transcribeSubtitle(ctx);
+    case "pdf2word":
+      return convertPdfToWord(ctx);
     default:
       throw new Error(`未知工具：${toolId}`);
   }

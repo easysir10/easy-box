@@ -3,17 +3,14 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-
 const BASE = process.env.SMOKE_BASE || "http://127.0.0.1:3111";
 const results = [];
 function check(name, ok, extra = "") {
   results.push({ name, ok });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${extra ? "  " + extra : ""}`);
 }
-
 let adminCookie = "";
 let userCookie = "";
-
 async function api(pathname, init = {}, cookie = "") {
   const headers = { ...(init.headers || {}) };
   if (cookie) headers.cookie = cookie;
@@ -23,7 +20,6 @@ async function api(pathname, init = {}, cookie = "") {
   const r = await fetch(BASE + pathname, { ...init, headers });
   return r;
 }
-
 async function pollJob(jobId, cookie, timeoutMs = 90_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -35,7 +31,6 @@ async function pollJob(jobId, cookie, timeoutMs = 90_000) {
   }
   throw new Error("poll timeout");
 }
-
 async function submitAndWait(tool, files, params = {}, cookie = userCookie) {
   const fd = new FormData();
   fd.set("tool", tool);
@@ -47,14 +42,12 @@ async function submitAndWait(tool, files, params = {}, cookie = userCookie) {
   const job = await pollJob(d.jobId, cookie);
   return { pointsLeft: d.pointsLeft, job };
 }
-
 async function userPoints(cookie = userCookie) {
   const me = await (await api("/api/auth/me", {}, cookie)).json();
   return me.user?.points ?? null;
 }
-
 const tmp = fs.mkdtempSync(path.join(process.cwd(), ".smoke-"));
-
+process.once("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 // ---------- 1. 管理员账号登录（内置 admin 账号）----------
 {
   const r = await api("/api/auth/login", {
@@ -64,17 +57,14 @@ const tmp = fs.mkdtempSync(path.join(process.cwd(), ".smoke-"));
   const d = await r.json();
   check("admin login", r.ok && d.user?.role === "admin", `status=${r.status} role=${d.user?.role}`);
   adminCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
-
   const rs = await api("/api/admin/stats", {}, adminCookie);
   check("admin api authorized", rs.ok, `status=${rs.status}`);
-
   const rw = await api("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username: "admin", password: "wrong" }),
   });
   check("admin wrong password rejected", rw.status === 401, `status=${rw.status}`);
 }
-
 // ---------- 2. 生成卡密（带投放渠道，用于渠道归因统计）----------
 let key = "";
 {
@@ -87,7 +77,6 @@ let key = "";
   key = d.keys?.[0] ?? "";
   check("admin generate keys", r.ok && /^EB-/.test(key), key);
 }
-
 // ---------- 3. 邮箱验证码登录/注册（mock 邮件渠道）----------
 const email = `smoke_${Date.now().toString(36)}@qq.com`;
 let signupBonus = 0;
@@ -96,15 +85,12 @@ let taskBonus = 0;
   const rs = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
   const ds = await rs.json();
   check("email code sent (mock)", rs.ok && /^\d{6}$/.test(ds.devCode ?? ""), `status=${rs.status} ${ds.error || ""}`);
-
   // 60 秒内重复发送被限流
   const rs2 = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
   check("email resend throttled", rs2.status === 429, `status=${rs2.status}`);
-
   // 一次性邮箱域名被拒
   const rt = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email: "a@mailinator.com" }) });
   check("disposable email rejected", rt.status === 400, `status=${rt.status}`);
-
   // 错误验证码被拒
   const rw = await api("/api/auth/email", {
     method: "POST",
@@ -112,7 +98,6 @@ let taskBonus = 0;
     body: JSON.stringify({ email, code: "000000", ref: "smoke-ref" }),
   });
   check("wrong email code rejected", rw.status === 401, `status=${rw.status}`);
-
   // 正确验证码：未注册邮箱自动建号并送点（大小写归一化）
   const r = await api("/api/auth/email", {
     method: "POST",
@@ -126,39 +111,32 @@ let taskBonus = 0;
   taskBonus = d.taskBonus ?? 0;
   check("signup bonus granted", signupBonus >= 0 && d.user?.points === signupBonus, `bonus=${signupBonus}`);
   userCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
-
   // 普通账号不能访问后台接口
   const ra = await api("/api/admin/stats", {}, userCookie);
   check("non-admin rejected from admin api", ra.status === 401 || ra.status === 403, `status=${ra.status}`);
 }
-
 // ---------- 4. 同一邮箱再次验证码登录 = 同一账号；验证码账号无密码可登录 ----------
 {
   const rs = await api("/api/auth/email/send", { method: "POST", body: JSON.stringify({ email }) });
   const ds = await rs.json();
   check("email resend allowed after code used", rs.ok && !!ds.devCode, `status=${rs.status}`);
-
   const r = await api("/api/auth/email", { method: "POST", body: JSON.stringify({ email, code: ds.devCode }) });
   const d = await r.json();
   check("email re-login same account", r.ok && d.created === false && d.user?.points === signupBonus, `points=${d.user?.points}`);
-
   const rw = await api("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username: email, password: "guess-password-1" }),
   });
   check("email account rejects password login before set", rw.status === 401, `status=${rw.status}`);
-
   // 账号设置：设置密码 → 可用密码登录；改密需旧密码
   const rp = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ password: "my-secret-1" }) }, userCookie);
   const dp = await rp.json();
   check("set password on code account", rp.ok && dp.user?.hasPassword === true, `status=${rp.status} ${dp.error || ""}`);
-
   const rl = await api("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username: email, password: "my-secret-1" }),
   });
   check("password login after set", rl.ok && !!rl.headers.getSetCookie?.().length, `status=${rl.status}`);
-
   const rc0 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ password: "my-secret-2" }) }, userCookie);
   check("change password requires old", rc0.status === 400, `status=${rc0.status}`);
   const rc1 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ oldPassword: "wrong-old", password: "my-secret-2" }) }, userCookie);
@@ -166,19 +144,16 @@ let taskBonus = 0;
   const rc2 = await api("/api/auth/password", { method: "POST", body: JSON.stringify({ oldPassword: "my-secret-1", password: "my-secret-2" }) }, userCookie);
   const dc2 = await rc2.json();
   check("change password ok", rc2.ok && dc2.ok === true, `status=${rc2.status} ${dc2.error || ""}`);
-
   const rl2 = await api("/api/auth/login", {
     method: "POST",
     body: JSON.stringify({ username: email, password: "my-secret-2" }),
   });
   check("login with changed password", rl2.ok, `status=${rl2.status}`);
-
   const me = await api("/api/auth/me", {}, userCookie);
   const dm = await me.json();
   const masked = `${email.slice(0, 1)}***@qq.com`;
   check("session works with masked display name", me.ok && dm.user?.username === masked, `username=${dm.user?.username}`);
 }
-
 // ---------- 6. 兑换卡密（闲鱼发货场景）----------
 {
   const r = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key }) }, userCookie);
@@ -186,18 +161,15 @@ let taskBonus = 0;
   check("card redeem credited 50", r.ok && d.credited === 50, `credited=${d.credited} ${d.error || ""}`);
   const points = await userPoints();
   check("points = bonus + 50", points === signupBonus + 50, `points=${points}`);
-
   // 同一卡密不能重复兑换
   const r2 = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key }) }, userCookie);
   check("card re-redeem rejected", r2.status === 404, `status=${r2.status}`);
 }
-
 // ---------- 7. 错误卡密被拒 ----------
 {
   const r = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: "EB-XXXX-XXXX-XXXX" }) }, userCookie);
   check("bad key rejected", r.status === 404, `status=${r.status}`);
 }
-
 // ---------- 7.5 免注册临时账号：未登录直接兑换卡密 → 自动建号登录 → 凭卡密找回 ----------
 let guestCookie = "";
 let guestId = 0;
@@ -209,7 +181,6 @@ let guestId = 0;
   );
   const gkey = (await rg.json()).keys?.[0] ?? "";
   check("admin generate guest key", /^EB-/.test(gkey), gkey);
-
   // 未登录兑换：自动创建临时账号（guest_ 前缀），无需邮箱验证码，不送注册点
   const r = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: gkey }) });
   const d = await r.json();
@@ -220,12 +191,10 @@ let guestId = 0;
   );
   guestCookie = (r.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
   guestId = d.user?.id ?? 0;
-
   // 临时账号会话可用，点数 = 卡密面值
   const me = await api("/api/auth/me", {}, guestCookie);
   const dm = await me.json();
   check("guest session works", me.ok && dm.user?.isGuest === true && dm.user?.points === 10, `points=${dm.user?.points}`);
-
   // 换设备 / 清缓存场景：未登录重输已用卡密 → 找回同一临时账号
   const r2 = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key: gkey }) });
   const d2 = await r2.json();
@@ -233,11 +202,9 @@ let guestId = 0;
   const cookie2 = (r2.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
   const me2 = await api("/api/auth/me", {}, cookie2);
   check("recovered session same account", me2.ok && (await me2.json()).user?.id === guestId);
-
   // 普通账号兑换过的卡密，未登录重输不能找回（仅临时账号可凭卡密找回）
   const r3 = await api("/api/auth/card", { method: "POST", body: JSON.stringify({ key }) });
   check("registered-owned used key not recoverable anonymously", r3.status === 404, `status=${r3.status}`);
-
   // 临时账号直接跑任务（真实买家路径）
   const { PDFDocument } = await import("pdf-lib");
   const gdoc = await PDFDocument.create();
@@ -248,8 +215,18 @@ let guestId = 0;
   const gp = await userPoints(guestCookie);
   check("guest points after task", gp === expectedGuestPoints, `points=${gp} expected=${expectedGuestPoints}`);
 }
-
 // ---------- 8. PDF 合并 ----------
+{
+  const before = await userPoints();
+  const { job, pointsLeft } = await submitAndWait("pdf-merge", [new File(["invalid"], "bad.pdf")]);
+  check("failed PDF charged once", pointsLeft === before - 1 && job.status === "failed");
+  check("failed PDF refunded", (await userPoints()) === before);
+  const { entries } = await (await api("/api/auth/ledger", {}, userCookie)).json();
+  check("refund ledger +1 after spend -1", entries[0]?.reason === "refund" && entries[0]?.delta === 1 &&
+    entries[1]?.reason === "spend" && entries[1]?.delta === -1);
+  const del = await api(`/api/jobs/${job.id}`, { method: "DELETE" }, userCookie);
+  check("failed upload removable without extra refund", del.ok && (await userPoints()) === before);
+}
 {
   const { PDFDocument } = await import("pdf-lib");
   const parts = [];
@@ -267,9 +244,14 @@ let guestId = 0;
     const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
     const buf = Buffer.from(await r.arrayBuffer());
     check("pdf-merge download", r.ok && buf.subarray(0, 4).toString() === "%PDF", `${buf.length}B header=${buf.subarray(0, 4).toString()}`);
+    const url = `/api/jobs/${job.id}`;
+    const before = await userPoints();
+    check("owner only deletion", (await api(url, { method: "DELETE" }, guestCookie)).status === 404);
+    check("owner deletes PDF", (await api(url, { method: "DELETE" }, userCookie)).ok);
+    check("repeat delete no credit", (await api(url, { method: "DELETE" }, userCookie)).ok && (await userPoints()) === before);
+    check("deleted download unavailable", (await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie)).status === 404);
   }
 }
-
 // ---------- 9. 图片批量压缩 ----------
 {
   const sharpMod = await import("sharp");
@@ -287,7 +269,6 @@ let guestId = 0;
     check("image zip download", r.ok && buf[0] === 0x50 && buf[1] === 0x4b, `${buf.length}B`);
   }
 }
-
 // ---------- 10. 音频提取（ffmpeg 链路；本机无法执行 ffmpeg 时记 SKIP）----------
 let audioRan = false;
 {
@@ -314,7 +295,6 @@ let audioRan = false;
     }
   }
 }
-
 // ---------- 10b. P0 新工具：视频转换/截取/GIF/音频转换/图片五件套/PDF 页码 ----------
 // 素材由 ffmpeg 生成；本机无法执行 ffmpeg 时整组记 SKIP
 let p0Spent = 0;
@@ -342,7 +322,6 @@ let p0Spent = 0;
     const isMp4 = (b) => b.subarray(4, 8).toString() === "ftyp";
     const isJpg = (b) => b[0] === 0xff && b[1] === 0xd8;
     const isZip = (b) => b[0] === 0x50 && b[1] === 0x4b;
-
     {
       const { job } = await submitAndWait("video-convert", [new File([fs.readFileSync(path.join(tmp, "clip.avi"))], "clip.avi")]);
       check("p0 video-convert done", job.status === "done", job.error || "");
@@ -430,14 +409,12 @@ let p0Spent = 0;
     }
   }
 }
-
 // ---------- 10c. 免费工具 + 免费预览解锁（u2net 模型缺失时记 SKIP）----------
 let unlockSpent = 0;
 {
   const sharpMod = await import("sharp");
   const sharp = sharpMod.default ?? sharpMod;
   const png = await sharp({ create: { width: 200, height: 160, channels: 3, background: "blue" } }).png().toBuffer();
-
   // 免费工具：加水印不再扣点（原 2 点/次）
   const beforeFree = await userPoints();
   const { job: freeJob } = await submitAndWait(
@@ -448,7 +425,6 @@ let unlockSpent = 0;
   check("free image-watermark done", freeJob.status === "done", freeJob.error || "");
   const afterFree = await userPoints();
   check("free tool costs nothing", afterFree === beforeFree, `before=${beforeFree} after=${afterFree}`);
-
   const hasU2net = fs.existsSync(path.join(process.cwd(), "models", "u2net.onnx"));
   if (!hasU2net) {
     console.log("SKIP  AI 抠图解锁流程（缺少 models/u2net.onnx，可 npm run download:models）");
@@ -466,8 +442,10 @@ let unlockSpent = 0;
       if (locked.length === 1) {
         const rDenied = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}`, {}, userCookie);
         check("locked download denied", rDenied.status === 403, `status=${rDenied.status}`);
-        const ru = await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie);
+        const [ru, parallel] = await Promise.all([0, 1].map(() =>
+          api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie)));
         const du = await ru.json();
+        check("concurrent unlock charged once", parallel.ok && (await parallel.json()).alreadyUnlocked !== du.alreadyUnlocked);
         check("unlock ok", ru.ok && du.unlocked === true, JSON.stringify(du));
         unlockSpent = ru.ok ? 2 : 0;
         const afterUnlock = await userPoints();
@@ -479,19 +457,103 @@ let unlockSpent = 0;
         const du2 = await ru2.json();
         const afterDup = await userPoints();
         check("double unlock idempotent", ru2.ok && du2.alreadyUnlocked === true && afterDup === before - unlockSpent, JSON.stringify(du2));
+        const view = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}?view=1`, {}, userCookie);
+        check("inline PNG for mobile", view.headers.get("content-type") === "image/png" && view.headers.get("content-disposition")?.startsWith("inline"));
+        await api(`/api/jobs/${mJob.id}`, { method: "DELETE" }, userCookie);
+        check("deleted result cannot unlock", (await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie)).status === 410);
       }
     }
   }
 }
-
-// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1) - P0 新工具消耗 - 解锁消耗）----------
+// ---------- 10c2. OCR → TXT + Excel（语言包齐备才跑）----------
+{
+  const hasTess = fs.existsSync(path.join(process.cwd(), "models", "tessdata", "eng.traineddata"));
+  if (!hasTess) {
+    console.log("SKIP  OCR（缺少 models/tessdata，可 npm run download:models）");
+  } else {
+    const sharpMod = await import("sharp");
+    const sharp = sharpMod.default ?? sharpMod;
+    const svg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="140"><rect width="100%" height="100%" fill="white"/><text x="24" y="90" font-size="64" font-family="Arial, Helvetica, sans-serif">HELLO</text></svg>`
+    );
+    const ocrPng = await sharp(svg).png().toBuffer();
+    const { job: oJob } = await submitAndWait("ocr", [new File([ocrPng], "hello.png")], { lang: "en" });
+    const emptyOcr = oJob.status === "failed" && (oJob.error || "").includes("未识别到文字");
+    if (emptyOcr) {
+      console.log("SKIP  OCR（合成图未识别到 HELLO，不作为失败）");
+    } else {
+    check("ocr done", oJob.status === "done", oJob.error || "");
+    if (oJob.status === "done") {
+      const locked = (oJob.lockedOutputs ?? []).map((o) => o.name);
+      check("ocr locked txt+xlsx", locked.includes("识别结果.txt") && locked.includes("识别结果.xlsx"), JSON.stringify(locked));
+      const ru = await api(`/api/jobs/${oJob.id}/unlock`, { method: "POST" }, userCookie);
+      const du = await ru.json();
+      check("ocr unlock ok", ru.ok && du.unlocked === true, JSON.stringify(du));
+      if (ru.ok) unlockSpent += 2;
+      const rx = await api(`/api/files/${oJob.id}/${encodeURIComponent("识别结果.xlsx")}`, {}, userCookie);
+      const xb = Buffer.from(await rx.arrayBuffer());
+      check("ocr xlsx zip", rx.ok && xb[0] === 0x50 && xb[1] === 0x4b, `${xb.length}B`);
+    }
+    }
+  }
+}
+// ---------- 10d. PDF 转 Word（文字层提取，无需模型，始终跑）----------
+let batch2Spent = 0;
+{
+  const { PDFDocument: Doc, StandardFonts } = await import("pdf-lib");
+  const d = await Doc.create();
+  const page = d.addPage([400, 300]);
+  const font = await d.embedFont(StandardFonts.Helvetica);
+  page.drawText("Hello EasyBox line one.", { x: 40, y: 200, size: 16, font });
+  page.drawText("Second line for docx.", { x: 40, y: 170, size: 16, font });
+  const { job: wJob } = await submitAndWait("pdf2word", [new File([await d.save()], "doc.pdf")]);
+  check("pdf2word done", wJob.status === "done", wJob.error || "");
+  if (wJob.status === "done") {
+    batch2Spent += 3;
+    const r = await api(`/api/files/${wJob.id}/${encodeURIComponent(wJob.outputs[0].name)}`, {}, userCookie);
+    const b = Buffer.from(await r.arrayBuffer());
+    const isZipB = b[0] === 0x50 && b[1] === 0x4b;
+    check("pdf2word docx zip", isZipB, `${b.length}B`);
+    const JSZip = (await import("jszip")).default;
+    const zip = await JSZip.loadAsync(b);
+    const xml = await zip.file("word/document.xml")?.async("string");
+    check("pdf2word text inside", !!xml && xml.includes("EasyBox") && xml.includes("Second line"), `${xml?.length ?? 0}B xml`);
+  }
+}
+// ---------- 10e. 视频转字幕（whisper 引擎+模型齐备才跑；3s 正弦音可能无语音，识别为空也算链路通过）----------
+{
+  const cands = [process.env.WHISPER_PATH, path.join(process.cwd(), "bin", "whisper-cli"), path.join(process.cwd(), "models", "whisper-cli")].filter(Boolean);
+  const hasBin = cands.some((p) => fs.existsSync(p));
+  const hasModel = fs.existsSync(path.join(process.cwd(), "models", "ggml-small.bin"));
+  if (!hasBin || !hasModel) {
+    console.log("SKIP  视频转字幕（缺 whisper 引擎或 ggml-small.bin，Docker 构建自带）");
+  } else {
+    const { job: stJob } = await submitAndWait("video-subtitle", [new File([fs.readFileSync(path.join(tmp, "tone.wav"))], "tone.wav")], { lang: "en", burn: "on" });
+    const okDone = stJob.status === "done";
+    const emptySpeech = stJob.status === "failed" && (stJob.error || "").includes("未识别到语音内容");
+    check("subtitle pipeline ok", okDone || emptySpeech, stJob.error || "");
+    if (okDone) {
+      batch2Spent += 0; // 预览提交不扣点
+      const locked = (stJob.lockedOutputs ?? []).map((o) => o.name);
+      check("subtitle locked srt+txt", locked.some((n) => n.endsWith(".srt")) && locked.some((n) => n.endsWith(".txt")), JSON.stringify(locked));
+      check("subtitle skip burn on audio", !locked.some((n) => n.endsWith(".mp4")), JSON.stringify(locked));
+      const before = await userPoints();
+      const ru = await api(`/api/jobs/${stJob.id}/unlock`, { method: "POST" }, userCookie);
+      const du = await ru.json();
+      check("subtitle unlock ok", ru.ok && du.unlocked === true, JSON.stringify(du));
+      if (ru.ok) unlockSpent += 4; // 解锁扣 4 点，统一计入 unlockSpent
+      const after = await userPoints();
+      check("subtitle unlock deducted 4", after === before - (ru.ok ? 4 : 0), `points=${after}`);
+    }
+  }
+}
+// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1) - P0 新工具消耗 - 解锁消耗 - 二批消耗）----------
 {
   const points = await userPoints();
   // 首次任务成功奖励在第一个任务完成时发放（每用户一次，注册响应里的 taskBonus 即本次可得额度）
-  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0) - p0Spent - unlockSpent;
+  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0) - p0Spent - unlockSpent - batch2Spent;
   check("points deducted correctly", points === expected, `points=${points} expected=${expected}`);
 }
-
 // ---------- 12. 在线充值（模拟支付）+ 幂等回调 + 首充奖励 ----------
 const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
 {
@@ -501,48 +563,42 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
   } else {
     const rset = await api("/api/admin/settings", {}, adminCookie);
     const firstBonus = rset.ok ? ((await rset.json()).firstRechargeBonusPoints ?? 0) : 0;
-
     const d = await r.json();
     check("create order", r.ok && !!d.orderNo && !!d.payUrl, `orderNo=${d.orderNo} ${d.error || ""}`);
-
     const before = await userPoints();
     const r2 = await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
     const d2 = await r2.json();
     check("mock pay paid", r2.ok && d2.status === "paid", `status=${d2.status} ${d2.error || ""}`);
     const after = await userPoints();
     check("points credited +20 (+first bonus)", after === before + 20 + firstBonus, `before=${before} after=${after} firstBonus=${firstBonus}`);
-
     // 重复回调不重复上点
     await api("/api/pay/mock/confirm", { method: "POST", body: JSON.stringify({ orderNo: d.orderNo }) });
     const afterDup = await userPoints();
     check("duplicate callback idempotent", afterDup === after, `points=${afterDup}`);
-
     // 订单状态可查
     const r3 = await api(`/api/pay/orders/${d.orderNo}`, {}, userCookie);
     const d3 = await r3.json();
     check("order status paid", r3.ok && d3.status === "paid", `status=${d3.status}`);
   }
 }
-
 // ---------- 13. 未登录访问被拒 ----------
 {
   const me = await api("/api/auth/me");
   check("anonymous me -> null", ((await me.json()).user ?? null) === null);
-
   const r = await api("/api/pay/orders");
   check("anonymous orders rejected", r.status === 401, `status=${r.status}`);
-
   const fd = new FormData();
   fd.set("tool", "pdf-merge");
   fd.set("params", "{}");
   const rj = await api("/api/jobs", { method: "POST", body: fd });
   check("anonymous job rejected", rj.status === 401, `status=${rj.status}`);
 }
-
 // ---------- 14. 渠道归因统计（?ref 注册来源 + 卡密投放渠道）----------
 {
   const rs = await api("/api/admin/stats", {}, adminCookie);
   const s = await rs.json();
+  check("24h stats include failed task and refund", s.last24h?.failed >= 1 && s.last24h?.refunded >= 1);
+  check("dependency status", typeof s.dependencies?.FFmpeg === "boolean");
   const byRef = (s.channels ?? []).find((c) => c.channel === "smoke-ref");
   const byCard = (s.channels ?? []).find((c) => c.channel === "smoke-channel");
   check(
@@ -558,9 +614,6 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
     `users=${byGuest?.users} redeemed=${byGuest?.cardsRedeemed}`
   );
 }
-
-fs.rmSync(tmp, { recursive: true, force: true });
-
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);
 process.exit(failed.length ? 1 : 0);

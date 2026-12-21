@@ -1,8 +1,20 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { getTool } from "@/lib/pricing";
-import { getJob, getXianyuKeyword, isJobUnlocked, queryLedgerBonus, spendPoints } from "@/lib/store";
+import { getJob, isJobUnlocked, queryLedgerBonus } from "@/lib/store";
+import { deleteJobFiles } from "@/lib/cleanup";
 import { listLockedFiles } from "@/lib/files";
+
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const user = await currentUser();
+  if (!user) return NextResponse.json({ error: "请先登录" }, { status: 401 });
+  const job = await getJob((await params).id);
+  if (!job || job.userId !== user.id) return NextResponse.json({ error: "任务不存在" }, { status: 404 });
+  if (!(await deleteJobFiles(job.id, user.id))) {
+    return NextResponse.json({ error: "请等待任务结束后再删除" }, { status: 409 });
+  }
+  return NextResponse.json({ ok: true });
+}
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

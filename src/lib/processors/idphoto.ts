@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import sharp from "sharp";
-import { removeBackground } from "../ai/matting";
+import { removeBackground, type Cutout } from "../ai/matting";
 import { buildWatermarkSvg } from "../watermarkSvg";
 import { lockedDir, pvDir } from "./preview";
 import type { ProcessCtx } from "./index";
@@ -12,24 +12,73 @@ const SPECS: Record<string, { label: string; width: number; height: number }> = 
   s2inch: { label: "小二寸", width: 413, height: 531 },
 };
 
-const BG_COLORS: Record<string, string> = {
-  white: "#ffffff",
-  blue: "#438edb",
-  red: "#e8281e",
+const BG_COLORS: Record<string, { hex: string; label: string }> = {
+  white: { hex: "#ffffff", label: "白底" },
+  blue: { hex: "#438edb", label: "蓝底" },
+  red: { hex: "#e8281e", label: "红底" },
 };
 
-/** 证件照制作：AI 抠图 → 按规格构图 → 换底色 → 可选六寸排版；高清放锁定目录，预览免费 */
+/** 证件照制作：AI 抠图 → 按规格构图 → 换底色 → 可选六寸排版；可一次出多规格/多底色 */
 export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
-  const spec = SPECS[String(ctx.params.spec)] ?? SPECS["1inch"]!;
-  const bg = BG_COLORS[String(ctx.params.bg)] ?? BG_COLORS.white!;
+  const specKey = String(ctx.params.spec);
+  const bgKey = String(ctx.params.bg);
+  const specIds = specKey === "all" ? Object.keys(SPECS) : [SPECS[specKey] ? specKey : "1inch"];
+  const bgIds = bgKey === "all" ? Object.keys(BG_COLORS) : [BG_COLORS[bgKey] ? bgKey : "white"];
   const layout = String(ctx.params.layout) !== "off";
   const input = await fs.promises.readFile(ctx.files[0]!.path);
 
   const cut = await removeBackground(input);
   if (!cut.bbox) throw new Error("未检测到人物主体，请换一张清晰的正面照片");
-  const { x0, y0, x1, y1 } = cut.bbox;
+  const boxed = { ...cut, bbox: cut.bbox };
 
-  // 构图：头顶留 10%、人高占画面约 72%，按规格宽高比取景；取景框超宽时贴边
+  const lock = lockedDir(ctx.outputDir);
+  fs.mkdirSync(lock, { recursive: true });
+
+  const photos: Buffer[] = [];
+  const sheets: Buffer[] = [];
+  const layoutBgId = bgIds.includes("white") ? "white" : bgIds[0]!;
+
+  for (const sid of specIds) {
+    const spec = SPECS[sid]!;
+    const cropped = await cropToSpec(boxed, spec);
+    for (const bid of bgIds) {
+      const bg = BG_COLORS[bid]!;
+      const photo = await sharp(cropped).flatten({ background: bg.hex }).jpeg({ quality: 95, mozjpeg: true }).toBuffer();
+      const multiBg = bgIds.length > 1;
+      const name = multiBg
+        ? `证件照_${spec.label}_${bg.label}_${spec.width}x${spec.height}.jpg`
+        : `证件照_${spec.label}_${spec.width}x${spec.height}.jpg`;
+      fs.writeFileSync(path.join(lock, name), photo);
+      photos.push(photo);
+
+      if (layout && bid === layoutBgId) {
+        const sheet = await makeLayoutSheet(photo, spec.width, spec.height);
+        const sheetName = multiBg
+          ? `证件照_${spec.label}_${bg.label}_六寸排版.jpg`
+          : `证件照_${spec.label}_六寸排版.jpg`;
+        fs.writeFileSync(path.join(lock, sheetName), sheet);
+        sheets.push(sheet);
+      }
+    }
+  }
+
+  const previewSrc = [...photos, ...sheets].slice(0, 9);
+  const smalls = await Promise.all(previewSrc.map((p) => smallImage(p, photos.length > 3 ? 240 : 360)));
+  const grid = await composeGrid(smalls, 3);
+  const pvPath = pvDir(ctx.outputDir);
+  fs.mkdirSync(pvPath, { recursive: true });
+  fs.writeFileSync(path.join(pvPath, "preview.jpg"), grid);
+
+  const freeBuf = await watermarkRow(grid, "EasyBox · 解锁下载无水印");
+  fs.writeFileSync(path.join(ctx.outputDir, "证件照_免费下载_带水印.jpg"), freeBuf);
+}
+
+/** 构图：头顶留 10%、人高占画面约 72%，按规格宽高比取景；保留透明通道以便换底色 */
+async function cropToSpec(
+  cut: Cutout & { bbox: NonNullable<Cutout["bbox"]> },
+  spec: { width: number; height: number }
+): Promise<Buffer> {
+  const { x0, y0, x1, y1 } = cut.bbox;
   const personH = y1 - y0 + 1;
   const aspect = spec.width / spec.height;
   let cropH = personH / 0.72;
@@ -45,37 +94,35 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
   top = Math.max(0, Math.min(top, cut.height - Math.round(cropH)));
   const cw = Math.min(Math.round(cropW), cut.width - left);
   const ch = Math.min(Math.round(cropH), cut.height - top);
-
-  const photo = await sharp(cut.png)
+  return sharp(cut.png)
     .extract({ left, top, width: cw, height: ch })
     .resize(spec.width, spec.height, { fit: "fill" })
-    .flatten({ background: bg })
-    .jpeg({ quality: 95, mozjpeg: true })
+    .png()
     .toBuffer();
-
-  const lock = lockedDir(ctx.outputDir);
-  fs.mkdirSync(lock, { recursive: true });
-  const photoName = `证件照_${spec.label}_${spec.width}x${spec.height}.jpg`;
-  fs.writeFileSync(path.join(lock, photoName), photo);
-
-  const sheet = layout ? await makeLayoutSheet(photo, spec.width, spec.height) : null;
-  if (sheet) fs.writeFileSync(path.join(lock, `证件照_${spec.label}_六寸排版.jpg`), sheet);
-
-  // 页面内展示：无水印低分辨率拼图（_pv 目录，仅预览接口按登录者提供，不进下载列表）
-  const smalls: Buffer[] = [await smallImage(photo, 460)];
-  if (sheet) smalls.push(await smallImage(sheet, 460));
-  const rowBuf = await composeRow(smalls);
-  const pvPath = pvDir(ctx.outputDir);
-  fs.mkdirSync(pvPath, { recursive: true });
-  fs.writeFileSync(path.join(pvPath, "preview.jpg"), rowBuf);
-
-  // 免费下载：带水印版；_locked 里的高清件解锁后才可下载且不带水印
-  const freeBuf = await watermarkRow(rowBuf, "EasyBox · 解锁下载无水印");
-  fs.writeFileSync(path.join(ctx.outputDir, "证件照_免费下载_带水印.jpg"), freeBuf);
 }
 
 async function smallImage(buffer: Buffer, height: number): Promise<Buffer> {
   return sharp(buffer).rotate().resize({ height, withoutEnlargement: true }).jpeg({ quality: 85, mozjpeg: true }).toBuffer();
+}
+
+async function composeGrid(buffers: Buffer[], cols = 3, gap = 16): Promise<Buffer> {
+  if (buffers.length <= cols) return composeRow(buffers, gap);
+  const rows: Buffer[][] = [];
+  for (let i = 0; i < buffers.length; i += cols) rows.push(buffers.slice(i, i + cols));
+  const rowBufs = await Promise.all(rows.map((r) => composeRow(r, gap)));
+  const metas = await Promise.all(rowBufs.map((b) => sharp(b).metadata()));
+  const canvasW = Math.max(...metas.map((m) => m.width ?? 0));
+  const canvasH = metas.reduce((s, m) => s + (m.height ?? 0), 0) + gap * (rowBufs.length - 1);
+  const parts: sharp.OverlayOptions[] = [];
+  let top = 0;
+  for (const [i, b] of rowBufs.entries()) {
+    parts.push({ input: b, top, left: Math.round((canvasW - (metas[i]!.width ?? 0)) / 2) });
+    top += (metas[i]!.height ?? 0) + gap;
+  }
+  return sharp({ create: { width: canvasW, height: canvasH, channels: 3, background: "#ffffff" } })
+    .composite(parts)
+    .jpeg({ quality: 85, mozjpeg: true })
+    .toBuffer();
 }
 
 /** 多张小图横向并排（白底画布，垂直居中） */

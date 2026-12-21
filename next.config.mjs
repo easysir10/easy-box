@@ -9,6 +9,8 @@ const nextConfig = {
     "nodemailer",
     "onnxruntime-node",
     "tesseract.js",
+    "pdfjs-dist",
+    "docx",
   ],
   webpack: (config, { nextRuntime }) => {
     if (nextRuntime === "edge") {

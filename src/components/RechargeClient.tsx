@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { formatPrice, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES } from "@/lib/pricing";
+import { formatPrice, getTool, ONLINE_PURCHASE_ENABLED, POINTS_PACKAGES } from "@/lib/pricing";
 
 type UserInfo = { id: number; username: string; points: number };
 
@@ -103,7 +103,15 @@ export default function RechargeClient({
       };
       if (!r.ok || d.error) {
         setRedeemMsg({ ok: false, text: d.error || "兑换失败" });
-      } else if (d.guestRecovered) {
+        return;
+      }
+      const target = getTool(new URLSearchParams(window.location.search).get("tool") ?? "");
+      if (target?.enabled) {
+        if (d.guestCreated) window.alert(`已到账 ${d.credited} 点。请保留卡密，换设备时可用它找回临时账号。`);
+        window.location.replace(`/tools/${target.id}`);
+        return;
+      }
+      if (d.guestRecovered) {
         setRedeemMsg({ ok: true, text: `已找回对应的临时账号，当前余额 ${d.user?.points ?? 0} 点` });
         setKey("");
         window.dispatchEvent(new Event("tb:refresh"));

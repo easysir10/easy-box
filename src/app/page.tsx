@@ -35,7 +35,7 @@ export default async function Home() {
               {SITE.description}。注册即送 <b className="text-sky-600">{signupBonus}</b>{" "}
               点{taskBonus > 0 ? (
                 <>
-                  ，首次任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点
+                  ，首次提交时扣点的任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点
                 </>
               ) : null}
               ；闲鱼购买的卡密无需注册，输入卡密即可直接使用。处理完成 24 小时后自动清理，失败自动退点。
@@ -86,12 +86,19 @@ export default async function Home() {
       </section>
 
       {/* Active Tools */}
-      <section className="space-y-5">
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
-            全部工具
-          </h2>
-          <span className="text-[13px] text-slate-400">共 {active.length} 款在线可用</span>
+      <section className="space-y-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-[19px] font-semibold tracking-[-0.015em] text-slate-900">
+              全部工具
+            </h2>
+            <p className="mt-1 text-[13px] text-slate-500">
+              按分类浏览；绿色免费可直接下载，琥珀色可先预览，蓝色按次扣点。
+            </p>
+          </div>
+          <span className="text-[13px] tabular-nums text-slate-400">
+            {active.length} 款在线可用
+          </span>
         </div>
         <ToolGrid tools={active} filterable />
       </section>
@@ -109,7 +116,7 @@ export default async function Home() {
           </span>
         </div>
 
-        <div className="grid gap-5 sm:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {POINTS_PACKAGES.map((pkg) => (
             <div
               key={pkg.id}
@@ -160,7 +167,7 @@ export default async function Home() {
               <Link href="/recharge" className="font-medium text-sky-600 hover:underline">
                 充值页
               </Link>{" "}
-              粘贴即到账，<b>无需注册</b>。视频类工具每次 2 点，PDF / 图片类 1 点起。
+              粘贴即到账，<b>无需注册</b>。视频压缩每次 2 点，视频字幕解锁 4 点。
             </p>
             <Link
               href="/recharge"

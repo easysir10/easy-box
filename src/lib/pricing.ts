@@ -16,11 +16,14 @@ export type ParamDef = {
 export type ToolCategory = "media" | "pdf" | "image" | "other";
 
 export const TOOL_CATEGORIES: { id: "all" | ToolCategory; label: string }[] = [
-  { id: "all", label: "全部工具" },
-  { id: "media", label: "音视频处理" },
+  { id: "all", label: "全部" },
+  { id: "media", label: "音视频" },
   { id: "pdf", label: "PDF 文档" },
-  { id: "image", label: "图片批量" },
+  { id: "image", label: "图片处理" },
+  { id: "other", label: "效率工具" },
 ];
+
+export type ToolAccess = "free" | "preview" | "paid";
 
 export type ToolDef = {
   id: string;
@@ -44,6 +47,12 @@ export type ToolDef = {
   /** 解锁高清输出的扣点数（previewFree = true 时生效） */
   unlockCost?: number;
 };
+
+export function getToolAccess(tool: Pick<ToolDef, "cost" | "previewFree">): ToolAccess {
+  if (tool.previewFree) return "preview";
+  if (tool.cost === 0) return "free";
+  return "paid";
+}
 
 export const TOOLS: ToolDef[] = [
   {
@@ -591,15 +600,15 @@ export const TOOLS: ToolDef[] = [
     name: "PDF 转 Word",
     emoji: "📝",
     category: "pdf",
-    tagline: "可编辑文档转换",
-    desc: "基于 LibreOffice 的文档转换（二期上线）",
-    cost: 2,
+    tagline: "文字层提取，可编辑文档",
+    desc: "提取 PDF 文字层，按页序生成可编辑的 Word 文档（保留段落文字，不含复杂排版；扫描件请改用「图片文字识别」）",
+    cost: 3,
     accept: "application/pdf,.pdf",
     multiple: false,
     maxFiles: 1,
     maxSizeMB: 100,
     params: [],
-    enabled: false,
+    enabled: true,
     phase: 2,
   },
   {
@@ -640,7 +649,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪪",
     category: "image",
     tagline: "AI 换底色 / 一寸二寸排版",
-    desc: "AI 智能抠图换底色，输出一寸/二寸/小二寸标准照与六寸排版照；照片 24 小时后自动删除。预览免费，下载高清需解锁",
+    desc: "AI 智能抠图换底色，输出一寸/二寸/小二寸标准照与六寸排版照，可一次出多种规格或底色；照片 24 小时后自动删除。预览免费，下载高清需解锁",
     cost: 0,
     previewFree: true,
     unlockCost: 4,
@@ -658,6 +667,7 @@ export const TOOLS: ToolDef[] = [
           { value: "1inch", label: "一寸 295×413（简历/考试报名）" },
           { value: "2inch", label: "二寸 413×579（签证/职称）" },
           { value: "s2inch", label: "小二寸 413×531（部分考试/护照）" },
+          { value: "all", label: "三种规格都出（一寸+二寸+小二寸）" },
         ],
       },
       {
@@ -669,6 +679,7 @@ export const TOOLS: ToolDef[] = [
           { value: "white", label: "白底" },
           { value: "blue", label: "蓝底" },
           { value: "red", label: "红底" },
+          { value: "all", label: "三种底色都出（白/蓝/红）" },
         ],
       },
       {
@@ -720,8 +731,8 @@ export const TOOLS: ToolDef[] = [
     name: "图片文字识别",
     emoji: "🔤",
     category: "other",
-    tagline: "印刷体文字提取 TXT",
-    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT",
+    tagline: "印刷体提取 TXT / Excel",
+    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT 与 Excel（按行/空隙切列，复杂表格请核对）",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -764,19 +775,44 @@ export const TOOLS: ToolDef[] = [
   },
   {
     id: "video-subtitle",
-    name: "视频转文字字幕",
+    name: "视频转字幕",
     emoji: "💬",
     category: "media",
-    tagline: "语音转写 + SRT 字幕",
-    desc: "语音识别生成字幕文件（三期上线）",
+    tagline: "语音转写，出 SRT，可烧录",
+    desc: "whisper 本地识别视频/音频中的语音，输出 SRT 字幕与全文 TXT；视频可选把字幕烧进画面。开头内容免费预览，解锁下载完整文件。单次素材建议 10 分钟以内",
     cost: 0,
-    accept: "video/*,audio/*",
+    previewFree: true,
+    unlockCost: 4,
+    accept: "video/*,audio/*,.mkv,.avi,.flv,.webm,.mov,.wmv,.ts,.m4v,.3gp",
     multiple: false,
     maxFiles: 1,
     maxSizeMB: 300,
-    params: [],
-    enabled: false,
-    phase: 3,
+    params: [
+      {
+        key: "lang",
+        label: "语言",
+        type: "select",
+        default: "auto",
+        options: [
+          { value: "auto", label: "自动检测" },
+          { value: "zh", label: "中文" },
+          { value: "en", label: "English" },
+        ],
+      },
+      {
+        key: "burn",
+        label: "烧录到视频",
+        type: "select",
+        default: "off",
+        options: [
+          { value: "off", label: "不烧录（只出 SRT / TXT）" },
+          { value: "on", label: "烧进画面（解锁后下载 MP4）" },
+        ],
+        help: "仅视频有效；音频会自动跳过烧录。烧录会重编码，耗时更长。",
+      },
+    ],
+    enabled: true,
+    phase: 2,
   },
 ];
 
@@ -826,7 +862,7 @@ export const POINTS_PACKAGES: PointsPackage[] = [
     points: 5,
     priceCents: 290,
     perPoint: "约 ¥0.6/点",
-    tagline: "首次尝鲜，应急处理 2~5 次刚好够用",
+    tagline: "可压缩视频 2 次，或解锁证件照 1 次，均余 1 点",
     recommended: false,
   },
   {
@@ -845,6 +881,15 @@ export const POINTS_PACKAGES: PointsPackage[] = [
     priceCents: 1990,
     perPoint: "约 ¥0.33/点",
     tagline: "批量处理性价比之选，点数长期有效",
+    recommended: false,
+  },
+  {
+    id: "jumbo",
+    name: "尊享包",
+    points: 100,
+    priceCents: 2990,
+    perPoint: "约 ¥0.3/点",
+    tagline: "重度用户与批量处理，AI 工具解锁更从容",
     recommended: false,
   },
 ];

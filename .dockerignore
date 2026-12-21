@@ -2,6 +2,7 @@ node_modules
 .next
 .data
 models
+_verify
 *.log
 .env
 .env.local

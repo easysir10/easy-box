@@ -4,9 +4,10 @@ import { NextResponse } from "next/server";
 import { clientIp, currentUser } from "@/lib/auth";
 import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
 import { rateLimit } from "@/lib/rateLimit";
-import { createJob, creditPoints, filterUnlockedJobIds, getXianyuKeyword, listJobsByUser, spendPoints, updateJob } from "@/lib/store";
+import { createJob, filterUnlockedJobIds, getXianyuKeyword, listJobsByUser } from "@/lib/store";
 import { jobUploadDir, listLockedFiles, sanitizeName } from "@/lib/files";
 import { enqueueJob } from "@/lib/queue";
+import { missingDependencies } from "@/lib/readiness";
 
 export const maxDuration = 300;
 
@@ -43,6 +44,7 @@ export async function GET(req: Request) {
         createdAt: j.createdAt,
         finishedAt: j.finishedAt,
         expired: j.status === "done" && j.outputs.length === 0,
+        hasFiles: j.files.length > 0 || j.outputs.length > 0,
         previewFree: def?.previewFree || undefined,
         unlockCost: def?.previewFree ? def.unlockCost : undefined,
         unlocked: preview ? unlockedIds.has(j.id) : undefined,
@@ -97,6 +99,10 @@ export async function POST(req: Request) {
     );
   }
 
+  const missing = missingDependencies(tool.id, tool.category);
+  if (missing.length) {
+    return NextResponse.json({ error: `${missing.join("、")} 未就绪，暂无法处理，未扣点` }, { status: 503 });
+  }
   const charge = tool.previewFree ? 0 : tool.cost;
 
   // 免费任务不扣点：账号/IP 双维限频，先于建任务和写盘执行
@@ -123,29 +129,20 @@ export async function POST(req: Request) {
     }
   }
 
-  // 原子扣点：余额不足或并发扣减时返回 null；免费工具（cost=0）与免费预览工具不扣点
-  const balance = charge > 0 ? await spendPoints(user.id, charge, "spend") : user.points;
-  if (balance === null) {
+  async function insufficient() {
     const keyword = await getXianyuKeyword();
     const tail = keyword ? `；点数用完也可回闲鱼搜索「${keyword}」拍卡密` : "";
     return NextResponse.json(
-      { error: `点数不足（本工具每次扣 ${tool.cost} 点，请充值或兑换卡密${tail}）` },
+      { error: `点数不足（本工具每次扣 ${charge} 点，请充值或兑换卡密${tail}）` },
       { status: 400 }
     );
   }
 
-  let job;
+  if (user.points < charge) return insufficient();
+  const id = crypto.randomUUID();
+  const dir = jobUploadDir(id);
+  let committed = false;
   try {
-    job = await createJob({
-      id: crypto.randomUUID(),
-      userId: user.id,
-      tool: tool.id,
-      params,
-      cost: charge,
-      files: [],
-    });
-
-    const dir = jobUploadDir(job.id);
     fs.mkdirSync(dir, { recursive: true });
     const saved = [];
     for (let i = 0; i < files.length; i++) {
@@ -154,19 +151,15 @@ export async function POST(req: Request) {
       fs.writeFileSync(path.join(dir, stored), buf);
       saved.push({ name: stored, size: files[i]!.size });
     }
-    Object.assign(job, { files: saved });
-    await updateJob(job.id, { files: saved });
-
-    enqueueJob(job.id);
-    return NextResponse.json({ jobId: job.id, pointsLeft: balance });
+    const balance = await createJob({ id, userId: user.id, tool: tool.id, params, cost: charge, files: saved });
+    if (balance === null) return insufficient();
+    committed = true;
+    enqueueJob(id);
+    return NextResponse.json({ jobId: id, pointsLeft: balance });
   } catch (e) {
-    // 扣点已成功，之后任何一步失败都要退点，避免用户点数丢失
     console.error("submit job failed:", e);
-    try {
-      if (charge > 0) await creditPoints(user.id, charge, "refund", job?.id);
-    } catch (refundErr) {
-      console.error("refund after failed submit:", refundErr);
-    }
-    return NextResponse.json({ error: "提交失败，本次扣点已退回，请重试" }, { status: 500 });
+    return NextResponse.json({ error: "提交异常，请核对最近任务后重试" }, { status: 500 });
+  } finally {
+    if (!committed) await fs.promises.rm(dir, { recursive: true, force: true }).catch(console.error);
   }
 }

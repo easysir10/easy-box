@@ -20,13 +20,17 @@ const FILES = [
     url: "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata",
     out: path.join(TESSDATA_DIR, "eng.traineddata"),
   },
+  {
+    // whisper 语音识别模型（视频转字幕）：HuggingFace 直连 + 国内镜像双源，约 466MB
+    urls: [
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+      "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+    ],
+    out: path.join(MODELS_DIR, "ggml-small.bin"),
+  },
 ];
 
-async function download(url, out) {
-  if (fs.existsSync(out) && fs.statSync(out).size > 0) {
-    console.log(`已存在，跳过：${out}`);
-    return;
-  }
+async function downloadOne(url, out) {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   console.log(`下载 ${url}`);
   const res = await fetch(url, { redirect: "follow" });
@@ -45,8 +49,27 @@ async function download(url, out) {
   console.log(`完成：${out}（${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB）`);
 }
 
+async function download(urls, out) {
+  if (fs.existsSync(out) && fs.statSync(out).size > 0) {
+    console.log(`已存在，跳过：${out}`);
+    return;
+  }
+  const list = Array.isArray(urls) ? urls : [urls];
+  let lastErr;
+  for (const url of list) {
+    try {
+      await downloadOne(url, out);
+      return;
+    } catch (e) {
+      lastErr = e;
+      console.error(`[warn] 源失败，尝试下一个：${e.message}`);
+    }
+  }
+  throw lastErr;
+}
+
 for (const f of FILES) {
-  await download(f.url, f.out).catch((e) => {
+  await download(f.urls ?? f.url, f.out).catch((e) => {
     console.error(`[warn] ${e.message}`);
     console.error("[warn] 对应 AI 工具将提示模型未就绪，请在服务器重试 npm run download:models");
     process.exitCode = 1;

@@ -318,7 +318,7 @@ export default function UserStatus() {
                   未注册的邮箱验证通过后自动创建账号，立即送 <b className="tabular-nums">{signupBonus}</b> 点
                   {taskBonus > 0 && (
                     <>
-                      ，首次处理成功再送 <b className="tabular-nums">{taskBonus}</b> 点
+                      ，首次扣点任务成功再送 <b className="tabular-nums">{taskBonus}</b> 点（不含预览解锁）
                     </>
                   )}
                 </p>
