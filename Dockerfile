@@ -6,6 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk 
 
 WORKDIR /app
 COPY package*.json ./
+# postinstall 会跑 copy-pdf-worker.mjs，必须在 npm ci 之前放进镜像
+COPY scripts/copy-pdf-worker.mjs ./scripts/
 RUN npm ci
 COPY . .
 # AI 工具模型（证件照/抠图 u2net + OCR 语言包）：构建机无外网时可删掉此行，
