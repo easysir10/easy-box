@@ -2,7 +2,7 @@
 
 用户账号制 + 点数计费的在线工具箱：注册送免费点数 → 闲鱼卡密兑换（在线购买默认关闭，`ONLINE_PURCHASE_ENABLED` 可恢复）→ 按次使用工具。
 
-## 一期已内置工具（19 个）
+## 已内置工具（23 个：4 个免费 + 3 个免费预览解锁 + 16 个按点计费）
 
 | 工具 | 扣点 | 后端 |
 |---|---|---|
@@ -23,10 +23,16 @@
 | 图片拼接长图 | 1 | sharp |
 | 长图切割 / 九宫格 | 1 | sharp |
 | 图片格式转换（HEIC/WebP/AVIF→JPG） | 1 | sharp (+ libheif) |
-| 图片批量加水印 | 2 | sharp (SVG 水印) |
-| 图片批量改名 | 1 | JSZip |
+| 图片批量加水印 | 免费 | sharp (SVG 水印) |
+| 图片批量改名 | 免费 | JSZip |
+| 图片拼接长图 | 免费 | sharp |
+| 长图切割 / 九宫格 | 免费 | sharp |
+| 证件照制作（AI 换底色 / 一寸二寸排版） | 预览免费 · 解锁 4 点 | onnxruntime (u2net) + sharp |
+| AI 抠图（透明底 / 白底批量） | 预览免费 · 解锁 2 点 | onnxruntime (u2net) + sharp |
+| 图片文字识别 OCR（中/英 → TXT） | 预览免费 · 解锁 2 点 | tesseract.js |
+| Office 转 PDF（Word/Excel/PPT） | 3 | LibreOffice headless |
 
-二期三期已预留目录项（PDF 转 Word、监控订阅、电子请柬、证件照、视频转字幕），后台可随时启用，见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+二期三期已预留目录项（PDF 转 Word、监控订阅、电子请柬、视频转字幕），后台可随时启用，见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## 技术栈
 
@@ -38,6 +44,9 @@
 | PDF 处理 | pdf-lib |
 | 图片处理 | sharp |
 | 打包下载 | JSZip |
+| AI 抠图 / 证件照 | onnxruntime-node（u2net 模型本地 CPU 推理，`npm run download:models` 下载） |
+| OCR 文字识别 | tesseract.js（本地语言包，默认中文+英文） |
+| 文档转换 | LibreOffice（soffice headless，Docker 镜像内置） |
 | 数据存储 | MySQL（mysql2，启动自动建表，无需迁移工具） |
 | 用户体系 | 邮箱验证码登录/注册一体（邮箱即账号，SMTP 发信零费用，mock/SMTP 渠道切换）；闲鱼买家可免注册：输卡密自动建临时账号（`guest_` 前缀），凭卡密可找回；管理员与历史账号保留账号密码登录；短信通道代码保留备用 |
 | 支付 | 内置模拟收银台（`PAY_PROVIDER=mock`），支付渠道抽象层可扩展支付宝/微信/易支付 |
@@ -49,6 +58,7 @@
 ```bash
 npm install
 cp .env.example .env   # 修改 ADMIN_PASSWORD、AUTH_SECRET 与 MySQL 连接
+npm run download:models      # 证件照/AI 抠图/OCR 所需模型（约 220MB，跳过则对应工具提示模型未就绪）
 npm run build && npm start   # http://localhost:3000
 ```
 
@@ -81,6 +91,11 @@ npm run build && npm start   # http://localhost:3000
 | `NEXT_PUBLIC_SITE_NAME` | `EasyBox` | 站点显示名称（邮箱验证码邮件标题/发信人昵称也用它） |
 | `NEXT_PUBLIC_SITE_URL` | `http://localhost:3000` | 站点对外地址（robots.txt / sitemap.xml 用），部署时改为正式域名 |
 | `FFMPEG_PATH` | 内置 ffmpeg-static | 可选手动指定 ffmpeg 路径 |
+| `REMBG_MODEL_PATH` | `models/u2net.onnx` | AI 抠图/证件照的 u2net 模型路径（`npm run download:models` 下载） |
+| `OCR_TESSDATA_PATH` | `models/tessdata` | OCR 语言包目录（chi_sim/eng，`npm run download:models` 下载） |
+| `SOFFICE_PATH` | PATH 中的 soffice | Office 转 PDF 的 LibreOffice 可执行文件路径 |
+| `FREE_JOB_USER_LIMIT` | `20` | 每账号每天免费任务（不扣点提交，含免费预览）次数上限；付费任务不受限 |
+| `FREE_JOB_IP_LIMIT` | `40` | 每 IP 每天免费任务次数上限（防小号/脚本白嫖 CPU），24 小时滚动窗口 |
 
 ## 项目结构
 
@@ -122,6 +137,7 @@ docs/               部署指南 / 路线图 / 闲鱼运营文案
 - **闲鱼引流闭环**：卡密带渠道标签（如"闲鱼-视频压缩"）、注册链接带 `?ref=商品缩写`，后台「渠道引流效果」按渠道统计注册 / 兑换 / 付费；站内点数不足与兑换成功处显示「回闲鱼搜索「××」拍卡」引导复购（搜索词后台可配）。
 - **点数流水**：注册赠送 / 首任务奖励 / 购买 / 首充奖励 / 兑换 / 消费 / 退款全部记入 `point_ledger`，账户点数变动可追溯。
 - **任务队列**：进程内并发队列（`JOB_CONCURRENCY` 可调），文件处理完保留 24 小时后自动清理。
+- **免费工具与免费预览**：加水印/改名/拼图/切图完全免费（不扣点），承担引流；证件照、AI 抠图、OCR 走「页面看无水印效果 + 免费下载带水印 + 扣点解锁无水印高清」——页面预览来自 `outputs/_pv/`（限分辨率的干净图，仅 `/api/jobs/[id]/preview` 按登录者内嵌展示，不进下载列表），免费下载为带水印/截断版，无水印高清原件存 `outputs/_locked/` 仅解锁后可下载；解锁记录在 `job_unlocks` 表（job_id 主键防重复扣点）。
 - **新增工具**：在 `src/lib/pricing.ts` 加目录项 + 在 `src/lib/processors/index.ts` 加处理函数即可，前端页面自动生成。
 - **接入真实支付**：先将 `src/lib/pricing.ts` 的 `ONLINE_PURCHASE_ENABLED` 改为 true 恢复购买入口，再实现 `src/lib/payment.ts` 的 `PayProvider` 接口（创建支付 + 回调验签），回调里调用 `markOrderPaid()`（已做幂等），最后用 `PAY_PROVIDER` 环境变量切换。
 
@@ -131,6 +147,8 @@ docs/               部署指南 / 路线图 / 闲鱼运营文案
 
 ## 文档
 
+- [分支与协作规范](docs/BRANCHING.md)
+- [CI/CD 方案设计](docs/CI-CD.md)
 - [闲鱼商品文案与定价](docs/闲鱼文案与定价.md)
 - [部署指南](docs/DEPLOY.md)
 - [二期三期路线图](docs/ROADMAP.md)

@@ -3,7 +3,8 @@ import path from "path";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 import { makeZip, splitBase } from "../files";
-import { buildWatermark, FONT_FAMILY, textWidth } from "./images";
+import { buildWatermark } from "./images";
+import { FONT_FAMILY, textWidth } from "../watermarkSvg";
 import type { ProcessCtx } from "./index";
 
 async function loadPdf(p: string): Promise<PDFDocument> {

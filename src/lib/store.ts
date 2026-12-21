@@ -611,12 +611,54 @@ export async function listJobs(limit = 50): Promise<Job[]> {
   return rows.map(toJob);
 }
 
-export async function listJobsByUser(userId: number, limit = 20): Promise<Job[]> {
-  const rows = await query<JobRow>(
-    "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-    [userId, limit]
-  );
+export async function listJobsByUser(userId: number, limit = 20, tool?: string): Promise<Job[]> {
+  const rows = tool
+    ? await query<JobRow>(
+        "SELECT * FROM jobs WHERE user_id = ? AND tool = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [userId, tool, limit]
+      )
+    : await query<JobRow>(
+        "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+        [userId, limit]
+      );
   return rows.map(toJob);
+}
+
+// ---------------- 免费预览解锁 ----------------
+
+/** 解锁预览任务的高清输出：插入成功返回 true；已解锁（主键冲突）返回 false */
+export async function unlockJob(userId: number, jobId: string): Promise<boolean> {
+  try {
+    await execute("INSERT INTO job_unlocks (job_id, user_id, created_at) VALUES (?, ?, ?)", [
+      jobId,
+      userId,
+      Date.now(),
+    ]);
+    return true;
+  } catch (e) {
+    if ((e as { code?: string }).code === "ER_DUP_ENTRY") return false;
+    throw e;
+  }
+}
+
+/** 解锁占位后扣点失败（余额不足）时回滚占位 */
+export async function removeJobUnlock(jobId: string): Promise<void> {
+  await execute("DELETE FROM job_unlocks WHERE job_id = ?", [jobId]);
+}
+
+export async function isJobUnlocked(jobId: string): Promise<boolean> {
+  const r = await queryOne<{ job_id: string }>("SELECT job_id FROM job_unlocks WHERE job_id = ?", [jobId]);
+  return r !== null;
+}
+
+/** 批量查询一批任务中已解锁的（历史记录列表用，避免 N 次查询） */
+export async function filterUnlockedJobIds(jobIds: string[]): Promise<Set<string>> {
+  if (jobIds.length === 0) return new Set();
+  const rows = await query<{ job_id: string }>(
+    `SELECT job_id FROM job_unlocks WHERE job_id IN (${jobIds.map(() => "?").join(",")})`,
+    jobIds
+  );
+  return new Set(rows.map((r) => r.job_id));
 }
 
 /** 已结束且早于 before 时间戳的任务（清理文件用） */
@@ -635,12 +677,13 @@ export async function recoverJobs(): Promise<number> {
   for (const r of rows) {
     const job = toJob(r);
     const now = Date.now();
+    const msg = job.cost > 0 ? "服务器重启导致任务中断，点数已自动退回" : "服务器重启导致任务中断";
     await query("UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?", [
-      "服务器重启导致任务中断，点数已自动退回",
+      msg,
       now,
       job.id,
     ]);
-    await creditPoints(job.userId, job.cost, "refund", job.id);
+    if (job.cost > 0) await creditPoints(job.userId, job.cost, "refund", job.id);
     n++;
   }
   return n;

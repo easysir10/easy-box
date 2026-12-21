@@ -49,7 +49,7 @@ async function runJob(jobId: string) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     await updateJob(jobId, { status: "failed", error: msg, finishedAt: Date.now() });
-    // 失败自动退点
-    await spendPoints(job.userId, job.cost, "refund", job.id);
+    // 失败自动退点（免费工具/免费预览没有扣点，无需退）
+    if (job.cost > 0) await spendPoints(job.userId, job.cost, "refund", job.id);
   }
 }

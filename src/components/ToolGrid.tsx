@@ -144,8 +144,16 @@ export default function ToolGrid({
                     >
                       <ToolIcon id={t.id} className="h-[22px] w-[22px]" />
                     </span>
-                    <span className="rounded-full bg-sky-50 px-2.5 py-1 text-[12px] font-semibold tabular-nums text-sky-700">
-                      {t.cost} 点/次
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[12px] font-semibold tabular-nums ${
+                        t.previewFree
+                          ? "bg-emerald-50 text-emerald-700"
+                          : t.cost === 0
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-sky-50 text-sky-700"
+                      }`}
+                    >
+                      {t.previewFree ? "预览免费" : t.cost === 0 ? "免费" : `${t.cost} 点/次`}
                     </span>
                   </div>
 

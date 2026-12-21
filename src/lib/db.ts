@@ -192,6 +192,13 @@ const SCHEMA = [
     INDEX idx_feedbacks_user (user_id),
     INDEX idx_feedbacks_status (status)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  // 免费预览工具的「解锁高清」记录：job_id 主键天然防并发重复解锁/重复扣点
+  `CREATE TABLE IF NOT EXISTS job_unlocks (
+    job_id CHAR(36) PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    created_at BIGINT NOT NULL,
+    INDEX idx_job_unlocks_user (user_id)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
 let schemaReady: Promise<void> | null = null;

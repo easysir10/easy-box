@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
 import { HEIC_UNSUPPORTED_TOOLS, ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import MediaRangeEditor, { type RangeValue } from "./MediaRangeEditor";
+import ToolPreview, { PREVIEW_TOOLS } from "./ToolPreview";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 
 /** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
@@ -18,6 +19,8 @@ const PLAYABLE_AUDIO = /\.(mp3|m4a|wav|ogg|flac|aac|opus|weba)$/i;
 const PLAYABLE_VIDEO = /\.(mp4|m4v|webm|mov)$/i;
 const VIDEO_FILE = /\.(mp4|mov|mkv|avi|webm|flv|wmv|ts|m4v|3gp|mpg|mpeg)$/i;
 
+type LockedOutput = { name: string; size: number };
+
 type JobState = {
   id: string;
   status: "queued" | "processing" | "done" | "failed";
@@ -25,9 +28,27 @@ type JobState = {
   bonus?: number;
   outputs: { name: string; size: number }[];
   expired?: boolean;
+  previewFree?: boolean;
+  unlockCost?: number;
+  unlocked?: boolean;
+  lockedOutputs?: LockedOutput[];
 };
 
 type UserInfo = { id: number; username: string; points: number };
+
+type HistoryJob = {
+  id: string;
+  status: JobState["status"];
+  error?: string;
+  outputs: JobState["outputs"];
+  createdAt: number;
+  finishedAt?: number;
+  expired?: boolean;
+  previewFree?: boolean;
+  unlockCost?: number;
+  unlocked?: boolean;
+  lockedOutputs?: LockedOutput[];
+};
 
 function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,6 +70,8 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const [elapsed, setElapsed] = useState(0);
   const [user, setUser] = useState<UserInfo | null | undefined>(undefined);
   const [taskBonus, setTaskBonus] = useState(0);
+  const [history, setHistory] = useState<HistoryJob[] | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -130,6 +153,32 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       if (tickRef.current) clearInterval(tickRef.current);
     };
   }, [loadUser]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/jobs?tool=${encodeURIComponent(tool.id)}&limit=8`);
+      if (!r.ok) {
+        if (r.status === 401) setHistory([]);
+        return;
+      }
+      const d = (await r.json()) as { jobs?: HistoryJob[] };
+      setHistory(d.jobs ?? []);
+    } catch {
+      // ignore network error
+    }
+  }, [tool.id]);
+
+  useEffect(() => {
+    if (user === undefined) return;
+    loadHistory();
+  }, [user, loadHistory]);
+
+  const hasPendingHistory = history?.some((j) => j.status === "queued" || j.status === "processing") ?? false;
+  useEffect(() => {
+    if (!hasPendingHistory) return;
+    const t = setInterval(() => void loadHistory(), 4000);
+    return () => clearInterval(t);
+  }, [hasPendingHistory, loadHistory]);
 
   const visible = (p: ParamDef) => !p.showIf || params[p.showIf.key] === p.showIf.equals;
 
@@ -256,6 +305,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           if (tickRef.current) clearInterval(tickRef.current);
           setSubmitting(false);
           window.dispatchEvent(new Event("tb:refresh"));
+          void loadHistory();
         }
       } catch {
         // 网络抖动时忽略本轮，下一轮继续轮询
@@ -263,9 +313,38 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     }, 1500);
   }
 
+  const fetchJob = useCallback(async (jobId: string) => {
+    try {
+      const r = await fetch(`/api/jobs/${jobId}`);
+      if (!r.ok) return;
+      setJob((await r.json()) as JobState);
+    } catch {
+      // ignore network error
+    }
+  }, []);
+
+  async function unlock(jobId: string) {
+    if (unlocking) return;
+    setUnlocking(true);
+    setErr("");
+    try {
+      const r = await fetch(`/api/jobs/${jobId}/unlock`, { method: "POST" });
+      const d = (await r.json()) as { unlocked?: boolean; error?: string };
+      if (!r.ok || !d.unlocked) throw new Error(d.error || "解锁失败");
+      await fetchJob(jobId);
+      void loadHistory();
+      window.dispatchEvent(new Event("tb:refresh"));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "解锁失败");
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
   const busy = job !== null && (job.status === "queued" || job.status === "processing");
   const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-  const insufficientPoints = user !== undefined && user !== null && user.points < tool.cost;
+  const effectiveCost = tool.previewFree ? 0 : tool.cost;
+  const insufficientPoints = user !== undefined && user !== null && user.points < effectiveCost;
   const hasParams = tool.params.length > 0;
   const isParamsModified = tool.params.some(
     (p) => (params[p.key] ?? "") !== String(p.default)
@@ -325,13 +404,29 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-sky-50 px-4 py-2.5 text-sky-800 sm:self-auto">
-          <span className="text-[12.5px] text-sky-600">消耗</span>
-          <span className="text-[20px] font-bold tabular-nums text-sky-700">
-            {tool.cost}
-          </span>
-          <span className="text-[12.5px] text-sky-600">点/次</span>
-        </div>
+        {tool.previewFree ? (
+          <div className="flex shrink-0 flex-col items-start gap-0.5 self-start rounded-xl bg-emerald-50 px-4 py-2.5 text-emerald-800 sm:self-auto">
+            <span className="text-[12.5px] text-emerald-600">预览免费 · 解锁高清</span>
+            <span className="text-[20px] font-bold leading-6 tabular-nums text-emerald-700">
+              {tool.unlockCost}
+              <span className="ml-1 text-[12.5px] font-medium text-emerald-600">点/次</span>
+            </span>
+          </div>
+        ) : tool.cost === 0 ? (
+          <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-emerald-50 px-4 py-2.5 text-emerald-800 sm:self-auto">
+            <span className="text-[12.5px] text-emerald-600">完全</span>
+            <span className="text-[20px] font-bold leading-6 text-emerald-700">免费</span>
+            <span className="text-[12.5px] text-emerald-600">不限次</span>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-sky-50 px-4 py-2.5 text-sky-800 sm:self-auto">
+            <span className="text-[12.5px] text-sky-600">消耗</span>
+            <span className="text-[20px] font-bold tabular-nums text-sky-700">
+              {tool.cost}
+            </span>
+            <span className="text-[12.5px] text-sky-600">点/次</span>
+          </div>
+        )}
       </div>
 
       {/* Login / Points Hint Banner */}
@@ -379,7 +474,8 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
       {/* Main Workspace */}
       <div className={hasParams ? "grid gap-6 lg:grid-cols-12" : "space-y-6"}>
         {hasParams && (
-          <div className="rounded-2xl border border-slate-200/80 bg-white p-7 lg:col-span-5">
+          <div className="space-y-6 lg:col-span-5">
+            <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-[15.5px] font-semibold text-slate-900">参数设置</h2>
               {isParamsModified && (
@@ -514,6 +610,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                 );
               })}
             </div>
+            </div>
+            {files[0] && PREVIEW_TOOLS.has(tool.id) && (
+              <ToolPreview toolId={tool.id} file={files[0]} params={params} />
+            )}
           </div>
         )}
 
@@ -692,7 +792,13 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                       处理中…
                     </>
                   ) : (
-                    <>开始处理（扣 {tool.cost} 点）</>
+                    <>
+                      {tool.previewFree
+                        ? "免费生成预览"
+                        : tool.cost === 0
+                          ? "开始处理（免费）"
+                          : `开始处理（扣 ${tool.cost} 点）`}
+                    </>
                   )}
                 </button>
                 <span className="text-[13px] text-slate-400">
@@ -760,6 +866,26 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                         </button>
                       </div>
 
+                      {tool.previewFree && tool.id !== "ocr" && (
+                        <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                          <p className="mb-2.5 text-[12.5px] text-slate-400">
+                            效果预览（页面直接查看、无水印；下方免费下载为带水印版，高清原件解锁后下载）
+                          </p>
+                          <img
+                            src={`/api/jobs/${job.id}/preview`}
+                            alt="处理结果预览"
+                            draggable={false}
+                            onContextMenu={(e) => e.preventDefault()}
+                            onError={(e) => {
+                              e.currentTarget.style.display = "none";
+                            }}
+                            className="mx-auto max-h-96 w-auto max-w-full rounded-lg bg-white object-contain ring-1 ring-slate-100"
+                          />
+                        </div>
+                      )}
+
+                      {tool.id === "ocr" && <OcrTextBlock jobId={job.id} unlocked={!!job.unlocked} />}
+
                       <ul className="space-y-2.5">
                         {job.outputs.map((o) => (
                           <li key={o.name}>
@@ -782,6 +908,72 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           </li>
                         ))}
                       </ul>
+
+                      {tool.previewFree && (job.lockedOutputs?.length ?? 0) > 0 && (
+                        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-[14px] font-semibold text-emerald-800">
+                                {job.unlocked ? "高清文件（已解锁）" : "高清原件"}
+                              </p>
+                              <p className="mt-0.5 text-[12.5px] text-emerald-700/80">
+                                {job.unlocked
+                                  ? "以下文件可直接下载，24 小时内有效"
+                                  : `预览免费；解锁高清需 ${job.unlockCost ?? tool.unlockCost} 点`}
+                              </p>
+                            </div>
+                            {!job.unlocked && (
+                              <button
+                                type="button"
+                                onClick={() => unlock(job.id)}
+                                disabled={unlocking}
+                                className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-emerald-600 px-4 text-[13px] font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                              >
+                                {unlocking ? (
+                                  <>
+                                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                                    解锁中…
+                                  </>
+                                ) : (
+                                  <>解锁高清（{job.unlockCost ?? tool.unlockCost} 点）</>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          <ul className="mt-3 space-y-2">
+                            {(job.lockedOutputs ?? []).map((o) =>
+                              job.unlocked ? (
+                                <li key={o.name}>
+                                  <a
+                                    href={`/api/files/${job.id}/${encodeURIComponent(o.name)}`}
+                                    className="group flex items-center justify-between gap-4 rounded-lg border border-emerald-200/80 bg-white px-4 py-3 text-[13.5px] transition hover:border-emerald-400"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="truncate font-medium text-slate-800">{o.name}</p>
+                                      <p className="mt-0.5 text-[12.5px] tabular-nums text-slate-400">
+                                        {fmtSize(o.size)}
+                                      </p>
+                                    </div>
+                                    <span className="inline-flex h-8 shrink-0 items-center rounded-lg bg-emerald-600 px-3.5 text-[12.5px] font-medium text-white transition group-hover:bg-emerald-700">
+                                      下载
+                                    </span>
+                                  </a>
+                                </li>
+                              ) : (
+                                <li
+                                  key={o.name}
+                                  className="flex items-center justify-between gap-4 rounded-lg border border-dashed border-emerald-200 bg-white/60 px-4 py-3 text-[13.5px]"
+                                >
+                                  <p className="truncate text-slate-500">
+                                    {o.name}（{fmtSize(o.size)}）
+                                  </p>
+                                  <span className="shrink-0 text-[12px] text-emerald-700">解锁后可下载</span>
+                                </li>
+                              )
+                            )}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -791,7 +983,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                 <div className="rounded-xl border border-red-200/80 bg-red-50/70 p-4 text-[14px] text-red-700">
                   <p className="font-semibold">处理失败</p>
                   <p className="mt-1 text-[13px] text-red-600">
-                    {job.error || "未知错误"}。本次消耗的 {tool.cost} 点已自动退回。
+                    {job.error || "未知错误"}
+                    {tool.cost > 0 && !tool.previewFree
+                      ? "。本次消耗的点数已自动退回。"
+                      : "。本次未扣点数。"}
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px]">
                     <Link
@@ -814,6 +1009,145 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           )}
         </div>
       </div>
+
+      {/* Recent Jobs: results stay downloadable for 24h even after a page refresh */}
+      {history && history.some((h) => h.id !== job?.id) && (
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-7">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[15.5px] font-semibold text-slate-900">最近任务</h2>
+            <p className="text-[12.5px] text-slate-400">结果文件保留 24 小时，刷新页面后也可在此重新下载</p>
+          </div>
+          <ul className="space-y-3">
+            {history
+              .filter((h) => h.id !== job?.id)
+              .map((h) => (
+                <li key={h.id} className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
+                  <p className="mb-2.5 flex items-center gap-2 text-[13px] font-medium text-slate-700">
+                    {h.status === "done" ? (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                    ) : h.status === "failed" ? (
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
+                    ) : (
+                      <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sky-500" />
+                    )}
+                    {h.status === "done"
+                      ? "处理完成"
+                      : h.status === "failed"
+                        ? "处理失败"
+                        : h.status === "queued"
+                          ? "排队中…"
+                          : "处理中…"}
+                    <span className="font-normal tabular-nums text-slate-400">
+                      {new Date(h.finishedAt ?? h.createdAt).toLocaleString("zh-CN", {
+                        month: "2-digit",
+                        day: "2-digit",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </p>
+                  {h.status === "done" && h.previewFree && h.id !== "ocr" && (
+                    <img
+                      src={`/api/jobs/${h.id}/preview`}
+                      alt=""
+                      draggable={false}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                      className="mb-2.5 max-h-48 w-auto max-w-full rounded-lg bg-white object-contain ring-1 ring-slate-100"
+                    />
+                  )}
+                  {h.status === "done" &&
+                    (h.expired || h.outputs.length === 0 ? (
+                      <p className="text-[13px] text-slate-400">结果文件已过期（超过 24 小时）</p>
+                    ) : (
+                      <ul className="space-y-2">
+                        {h.outputs.map((o) => (
+                          <li key={o.name}>
+                            <a
+                              href={`/api/files/${h.id}/${encodeURIComponent(o.name)}`}
+                              className="group flex items-center justify-between gap-4 rounded-xl border border-sky-200/80 bg-white px-4 py-3 text-[14px] transition hover:border-sky-400 hover:bg-sky-50"
+                            >
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-slate-800 group-hover:text-sky-700">{o.name}</p>
+                                <p className="mt-0.5 text-[12.5px] tabular-nums text-slate-400">{fmtSize(o.size)}</p>
+                              </div>
+                              <span className="inline-flex h-8 shrink-0 items-center rounded-lg bg-sky-500 px-3.5 text-[13px] font-medium text-white transition group-hover:bg-sky-600">
+                                下载
+                              </span>
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    ))}
+                  {h.status === "done" && h.previewFree && (h.lockedOutputs?.length ?? 0) > 0 && (
+                    <div className="mt-2.5">
+                      {h.unlocked ? (
+                        <ul className="space-y-2">
+                          {(h.lockedOutputs ?? []).map((o) => (
+                            <li key={o.name}>
+                              <a
+                                href={`/api/files/${h.id}/${encodeURIComponent(o.name)}`}
+                                className="group flex items-center justify-between gap-4 rounded-lg border border-emerald-200/80 bg-white px-3.5 py-2.5 text-[13.5px] transition hover:border-emerald-400"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-medium text-slate-800">{o.name}</p>
+                                  <p className="mt-0.5 text-[12.5px] tabular-nums text-slate-400">{fmtSize(o.size)}</p>
+                                </div>
+                                <span className="inline-flex h-8 shrink-0 items-center rounded-lg bg-emerald-600 px-3.5 text-[12.5px] font-medium text-white transition group-hover:bg-emerald-700">
+                                  下载
+                                </span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => unlock(h.id)}
+                          disabled={unlocking}
+                          className="inline-flex h-8 items-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-[12.5px] font-medium text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50"
+                        >
+                          {unlocking ? "解锁中…" : `解锁高清（${h.unlockCost} 点）`}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {h.status === "failed" && (
+                    <p className="text-[13px] text-red-600">{h.error || "未知错误"}</p>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
     </div>
+  );
+}
+
+/** OCR 文字内嵌展示：免费看第一张的识别文本（截断版），解锁后拉取全文 TXT 直接展示 */
+function OcrTextBlock({ jobId, unlocked }: { jobId: string; unlocked: boolean }) {
+  const [text, setText] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    const name = unlocked ? "识别结果.txt" : "识别结果_预览.txt";
+    fetch(`/api/files/${jobId}/${encodeURIComponent(name)}`)
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((t) => {
+        if (alive) setText(t);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [jobId, unlocked]);
+
+  if (!text) return null;
+  return (
+    <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 text-[13px] leading-relaxed text-slate-700">
+      {text}
+    </pre>
   );
 }

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { getJob, getXianyuKeyword, queryLedgerBonus, spendPoints } from "@/lib/store";
+import { getTool } from "@/lib/pricing";
+import { getJob, getXianyuKeyword, isJobUnlocked, queryLedgerBonus, spendPoints } from "@/lib/store";
+import { listLockedFiles } from "@/lib/files";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -10,6 +12,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!job || job.userId !== user.id) return NextResponse.json({ error: "任务不存在" }, { status: 404 });
   // 本单发放的首次任务奖励（点数来源提示，避免用户以为多扣/多送是 bug）
   const bonus = job.status === "done" ? await queryLedgerBonus(user.id, "task_bonus", job.id) : 0;
+  const def = getTool(job.tool);
+  const preview = job.status === "done" && def?.previewFree;
+  const unlocked = preview ? await isJobUnlocked(job.id) : undefined;
   return NextResponse.json({
     id: job.id,
     status: job.status,
@@ -20,5 +25,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
     expired: job.status === "done" && job.outputs.length === 0,
+    previewFree: def?.previewFree || undefined,
+    unlockCost: def?.previewFree ? def.unlockCost : undefined,
+    unlocked,
+    lockedOutputs: preview ? listLockedFiles(job.id) : undefined,
   });
 }

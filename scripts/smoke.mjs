@@ -408,13 +408,13 @@ let p0Spent = 0;
       );
       check("p0 image-merge done", job.status === "done", job.error || "");
       if (job.status === "done") check("p0 image-merge jpg", isJpg(await dl(job)));
-      p0Spent += 1;
+      // image-merge 已改为免费工具，不扣点
     }
     {
       const { job } = await submitAndWait("image-split", [new File([fs.readFileSync(path.join(tmp, "img.png"))], "img.png")], { mode: "count", count: 3 });
       check("p0 image-split done", job.status === "done", job.error || "");
       if (job.status === "done") check("p0 image-split zip", isZip(await dl(job)));
-      p0Spent += 1;
+      // image-split 已改为免费工具，不扣点
     }
     {
       const { PDFDocument } = await import("pdf-lib");
@@ -431,11 +431,64 @@ let p0Spent = 0;
   }
 }
 
-// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1) - P0 新工具消耗）----------
+// ---------- 10c. 免费工具 + 免费预览解锁（u2net 模型缺失时记 SKIP）----------
+let unlockSpent = 0;
+{
+  const sharpMod = await import("sharp");
+  const sharp = sharpMod.default ?? sharpMod;
+  const png = await sharp({ create: { width: 200, height: 160, channels: 3, background: "blue" } }).png().toBuffer();
+
+  // 免费工具：加水印不再扣点（原 2 点/次）
+  const beforeFree = await userPoints();
+  const { job: freeJob } = await submitAndWait(
+    "image-watermark",
+    [new File([png], "w1.png"), new File([png], "w2.png")],
+    { text: "测试水印", position: "tile", opacity: "40", fontSize: "24", color: "white" }
+  );
+  check("free image-watermark done", freeJob.status === "done", freeJob.error || "");
+  const afterFree = await userPoints();
+  check("free tool costs nothing", afterFree === beforeFree, `before=${beforeFree} after=${afterFree}`);
+
+  const hasU2net = fs.existsSync(path.join(process.cwd(), "models", "u2net.onnx"));
+  if (!hasU2net) {
+    console.log("SKIP  AI 抠图解锁流程（缺少 models/u2net.onnx，可 npm run download:models）");
+  } else {
+    const before = await userPoints();
+    const { job: mJob } = await submitAndWait("image-matting", [new File([png], "m.png")], { bg: "transparent" });
+    check("matting preview done", mJob.status === "done", mJob.error || "");
+    if (mJob.status === "done") {
+      check("matting preview output", (mJob.outputs ?? []).length === 1, JSON.stringify(mJob.outputs));
+      const rp = await api(`/api/jobs/${mJob.id}/preview`, {}, userCookie);
+      const pvType = rp.headers.get("content-type") || "";
+      check("clean preview served inline", rp.ok && pvType.startsWith("image/"), `status=${rp.status} type=${pvType}`);
+      const locked = (mJob.lockedOutputs ?? []).map((o) => o.name);
+      check("matting locked outputs", locked.length === 1, JSON.stringify(locked));
+      if (locked.length === 1) {
+        const rDenied = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}`, {}, userCookie);
+        check("locked download denied", rDenied.status === 403, `status=${rDenied.status}`);
+        const ru = await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie);
+        const du = await ru.json();
+        check("unlock ok", ru.ok && du.unlocked === true, JSON.stringify(du));
+        unlockSpent = ru.ok ? 2 : 0;
+        const afterUnlock = await userPoints();
+        check("unlock deducted 2 points", afterUnlock === before - unlockSpent, `points=${afterUnlock}`);
+        const r2 = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}`, {}, userCookie);
+        const b = Buffer.from(await r2.arrayBuffer());
+        check("unlocked png download", r2.ok && b[0] === 0x89 && b[1] === 0x50, `${b.length}B`);
+        const ru2 = await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie);
+        const du2 = await ru2.json();
+        const afterDup = await userPoints();
+        check("double unlock idempotent", ru2.ok && du2.alreadyUnlocked === true && afterDup === before - unlockSpent, JSON.stringify(du2));
+      }
+    }
+  }
+}
+
+// ---------- 11. 点数扣减校验（bonus + 首任务奖励 + 50 - 1(PDF) - 2(图片) - (音频跑了再扣1) - P0 新工具消耗 - 解锁消耗）----------
 {
   const points = await userPoints();
   // 首次任务成功奖励在第一个任务完成时发放（每用户一次，注册响应里的 taskBonus 即本次可得额度）
-  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0) - p0Spent;
+  const expected = signupBonus + taskBonus + 50 - 1 - 2 - (audioRan ? 1 : 0) - p0Spent - unlockSpent;
   check("points deducted correctly", points === expected, `points=${points} expected=${expected}`);
 }
 

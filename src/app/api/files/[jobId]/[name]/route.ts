@@ -3,8 +3,9 @@ import path from "path";
 import { Readable } from "stream";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { getJob } from "@/lib/store";
-import { jobOutputDir, sanitizeName } from "@/lib/files";
+import { getTool } from "@/lib/pricing";
+import { getJob, isJobUnlocked } from "@/lib/store";
+import { jobLockedDir, jobOutputDir, listLockedFiles, sanitizeName } from "@/lib/files";
 
 export async function GET(
   _req: Request,
@@ -18,10 +19,18 @@ export async function GET(
     return NextResponse.json({ error: "文件不存在" }, { status: 404 });
   }
   const safe = sanitizeName(name);
-  if (!job.outputs.some((o) => o.name === safe)) {
+  const def = getTool(job.tool);
+  const lockedFile =
+    def?.previewFree && job.status === "done"
+      ? listLockedFiles(jobId).find((o) => o.name === safe)
+      : undefined;
+  if (!lockedFile && !job.outputs.some((o) => o.name === safe)) {
     return NextResponse.json({ error: "文件已过期或不存在" }, { status: 404 });
   }
-  const p = path.join(jobOutputDir(jobId), safe);
+  if (lockedFile && !(await isJobUnlocked(jobId))) {
+    return NextResponse.json({ error: "高清文件需解锁后下载", needUnlock: true }, { status: 403 });
+  }
+  const p = lockedFile ? path.join(jobLockedDir(jobId), safe) : path.join(jobOutputDir(jobId), safe);
   if (!fs.existsSync(p)) return NextResponse.json({ error: "文件已过期" }, { status: 404 });
   const stat = fs.statSync(p);
   const stream = Readable.toWeb(fs.createReadStream(p)) as unknown as ReadableStream<Uint8Array>;

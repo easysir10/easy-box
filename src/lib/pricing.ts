@@ -39,6 +39,10 @@ export type ToolDef = {
   params: ParamDef[];
   enabled: boolean;
   phase: 1 | 2 | 3;
+  /** 免费预览模式：提交不扣点，仅产出带水印/截断的预览文件；下载高清原件需扣 unlockCost 点 */
+  previewFree?: boolean;
+  /** 解锁高清输出的扣点数（previewFree = true 时生效） */
+  unlockCost?: number;
 };
 
 export const TOOLS: ToolDef[] = [
@@ -362,7 +366,7 @@ export const TOOLS: ToolDef[] = [
     category: "image",
     tagline: "防盗图，平铺水印最有效",
     desc: "批量添加文字水印，支持平铺 / 九宫格位置 / 透明度，打包 ZIP 下载",
-    cost: 2,
+    cost: 0,
     accept: "image/*",
     multiple: true,
     maxFiles: 50,
@@ -407,7 +411,7 @@ export const TOOLS: ToolDef[] = [
     category: "image",
     tagline: "前缀+序号，打包 ZIP",
     desc: "按「前缀+序号」规则批量重命名图片并打包下载",
-    cost: 1,
+    cost: 0,
     accept: "image/*",
     multiple: true,
     maxFiles: 200,
@@ -528,7 +532,7 @@ export const TOOLS: ToolDef[] = [
     category: "image",
     tagline: "多张合成一张长图",
     desc: "按顺序把多张图片拼成横向 / 纵向长图，适合聊天记录、商品图拼接",
-    cost: 1,
+    cost: 0,
     accept: "image/*",
     multiple: true,
     maxFiles: 30,
@@ -557,7 +561,7 @@ export const TOOLS: ToolDef[] = [
     category: "image",
     tagline: "长图切条 / 九宫格",
     desc: "把长图切成多条（发微博 / 朋友圈分段），或居中裁成九宫格，打包 ZIP 下载",
-    cost: 1,
+    cost: 0,
     accept: "image/*",
     multiple: false,
     maxFiles: 1,
@@ -632,19 +636,131 @@ export const TOOLS: ToolDef[] = [
   },
   {
     id: "idphoto",
-    name: "证件照排版",
+    name: "证件照制作",
     emoji: "🪪",
     category: "image",
-    tagline: "换底色 / 一寸二寸拼版",
-    desc: "证件照规格处理，处理完自动删除（三期上线）",
+    tagline: "AI 换底色 / 一寸二寸排版",
+    desc: "AI 智能抠图换底色，输出一寸/二寸/小二寸标准照与六寸排版照；照片 24 小时后自动删除。预览免费，下载高清需解锁",
     cost: 0,
+    previewFree: true,
+    unlockCost: 4,
     accept: "image/*",
     multiple: false,
     maxFiles: 1,
     maxSizeMB: 20,
+    params: [
+      {
+        key: "spec",
+        label: "照片规格",
+        type: "select",
+        default: "1inch",
+        options: [
+          { value: "1inch", label: "一寸 295×413（简历/考试报名）" },
+          { value: "2inch", label: "二寸 413×579（签证/职称）" },
+          { value: "s2inch", label: "小二寸 413×531（部分考试/护照）" },
+        ],
+      },
+      {
+        key: "bg",
+        label: "背景色",
+        type: "select",
+        default: "white",
+        options: [
+          { value: "white", label: "白底" },
+          { value: "blue", label: "蓝底" },
+          { value: "red", label: "红底" },
+        ],
+      },
+      {
+        key: "layout",
+        label: "六寸排版照",
+        type: "select",
+        default: "on",
+        options: [
+          { value: "on", label: "生成（可直接冲印）" },
+          { value: "off", label: "不生成" },
+        ],
+      },
+    ],
+    enabled: true,
+    phase: 2,
+  },
+  {
+    id: "image-matting",
+    name: "AI 抠图",
+    emoji: "🪄",
+    category: "image",
+    tagline: "一键去背景，出透明底 PNG",
+    desc: "AI 自动识别主体并去除背景，批量输出透明底 PNG 或白底 JPG（电商白底图/素材制作）。预览免费，下载高清需解锁",
+    cost: 0,
+    previewFree: true,
+    unlockCost: 2,
+    accept: "image/*",
+    multiple: true,
+    maxFiles: 10,
+    maxSizeMB: 20,
+    maxTotalMB: 100,
+    params: [
+      {
+        key: "bg",
+        label: "输出底色",
+        type: "select",
+        default: "transparent",
+        options: [
+          { value: "transparent", label: "透明底 PNG" },
+          { value: "white", label: "白底 JPG" },
+        ],
+      },
+    ],
+    enabled: true,
+    phase: 2,
+  },
+  {
+    id: "ocr",
+    name: "图片文字识别",
+    emoji: "🔤",
+    category: "other",
+    tagline: "印刷体文字提取 TXT",
+    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT",
+    cost: 0,
+    previewFree: true,
+    unlockCost: 2,
+    accept: "image/*",
+    multiple: true,
+    maxFiles: 20,
+    maxSizeMB: 15,
+    maxTotalMB: 100,
+    params: [
+      {
+        key: "lang",
+        label: "识别语言",
+        type: "select",
+        default: "zh",
+        options: [
+          { value: "zh", label: "中文（含英文）" },
+          { value: "en", label: "英文" },
+        ],
+      },
+    ],
+    enabled: true,
+    phase: 2,
+  },
+  {
+    id: "office2pdf",
+    name: "Office 转 PDF",
+    emoji: "📑",
+    category: "pdf",
+    tagline: "Word/Excel/PPT 转 PDF",
+    desc: "doc/docx/xls/xlsx/ppt/pptx 转 PDF，最大程度保留排版；转换失败自动退点",
+    cost: 3,
+    accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx",
+    multiple: true,
+    maxFiles: 10,
+    maxSizeMB: 50,
+    maxTotalMB: 200,
     params: [],
-    enabled: false,
-    phase: 3,
+    enabled: true,
+    phase: 2,
   },
   {
     id: "video-subtitle",
@@ -679,6 +795,8 @@ export const HEIC_UNSUPPORTED_TOOLS = new Set([
   "image-resize",
   "image-merge",
   "image-split",
+  "idphoto",
+  "image-matting",
 ]);
 
 /**
