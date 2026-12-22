@@ -31,3 +31,10 @@ export function rateLimit(
   }
   return { ok: true, retryAfter: 0 };
 }
+
+/** 任务确认失败后返还已计入的额度；不会延长当前窗口。 */
+export function releaseRateLimit(key: string, amount = 1): void {
+  const win = buckets.get(key);
+  if (!win || win.resetAt <= Date.now()) return;
+  win.count = Math.max(0, win.count - Math.max(0, amount));
+}

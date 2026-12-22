@@ -12,7 +12,7 @@ export default function FeedbackPage() {
         <div>
           <h1 className="text-[24px] font-bold tracking-[-0.02em] text-slate-900">反馈与建议</h1>
           <p className="mt-1.5 text-[14px] text-slate-500">
-            工具出问题或遇到 bug 在这里反馈，核实后会处理并对受影响的任务补偿点数；对网站和新工具的想法也欢迎告诉我们
+            工具出问题或遇到 bug 在这里反馈，核实后会尽快处理；对网站和新工具的想法也欢迎告诉我们
           </p>
         </div>
         <Link

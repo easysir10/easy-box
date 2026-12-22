@@ -2,9 +2,12 @@ import fs from "fs";
 import path from "path";
 import { clearJobFiles, listFinishedJobs, purgeEmailCodes, purgeSmsCodes } from "./store";
 import { jobOutputDir, jobUploadDir, OUTPUT_DIR, UPLOAD_DIR } from "./files";
+import { purgeAnalyticsEvents } from "./analytics";
+import { cleanupExpiredUploads } from "./uploads";
 
 const RETAIN_MS = 24 * 3600 * 1000;
 const ORPHAN_MS = 48 * 3600 * 1000;
+const ANALYTICS_RETAIN_MS = 180 * 24 * 3600 * 1000;
 
 export function deleteJobFiles(id: string, userId: number) {
   return clearJobFiles(id, userId, async () => {
@@ -33,6 +36,8 @@ async function sweepOnce() {
   const now = Date.now();
   await purgeSmsCodes(24 * 3600 * 1000);
   await purgeEmailCodes(24 * 3600 * 1000);
+  await purgeAnalyticsEvents(now - ANALYTICS_RETAIN_MS);
+  await cleanupExpiredUploads();
   for (const job of await listFinishedJobs(now - RETAIN_MS, 500)) {
     const finished = job.finishedAt ?? job.createdAt;
     if ((job.status === "done" || job.status === "failed") && now - finished > RETAIN_MS) {

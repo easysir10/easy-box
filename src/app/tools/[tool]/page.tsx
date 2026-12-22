@@ -42,7 +42,7 @@ export default async function ToolPage({
         <section className="space-y-3 border-t border-slate-200/70 pt-8">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-700">
-              其他工具（同卡密点数通用）
+              其他免费工具
             </h2>
             <Link
               href="/"

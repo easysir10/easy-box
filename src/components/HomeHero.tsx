@@ -7,10 +7,8 @@ import ToolIcon, { getCategoryTheme } from "./ToolIcon";
 
 export default function HomeHero({
   siteName,
-  keyword,
 }: {
   siteName: string;
-  keyword: string;
 }) {
   const [query, setQuery] = useState("");
   const [saved, setSaved] = useState<string[]>([]);
@@ -49,7 +47,7 @@ export default function HomeHero({
         文件处理，一次搞定
       </h1>
       <p className="mt-3 max-w-2xl text-[15px] leading-[1.7] text-slate-500">
-        不用安装软件，不用开会员。免费工具可直接试用，付费工具按次扣点，失败自动退回。
+        不用安装软件，也不用开通会员。全部工具均可免费使用，每日设有免费额度，处理失败返还账号额度。
       </p>
 
       <form
@@ -84,7 +82,7 @@ export default function HomeHero({
         {HOME_SCENES.map((scene) => (
           <Link
             key={scene.toolId}
-            href={`/tools/${scene.toolId}${scene.toolId === "image-matting" ? "?scene=product" : ""}`}
+            href={`/tools/${scene.toolId}${scene.toolId === "image-matting" ? "?bg=white&canvas=800&margin=5" : ""}`}
             className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-3 transition hover:border-sky-300 hover:bg-sky-50/60 sm:px-4"
           >
             <ToolIcon id={scene.toolId} className={`mb-2 h-5 w-5 ${getCategoryTheme(TOOLS.find(t => t.id === scene.toolId)!.category).iconText}`} />
@@ -93,18 +91,19 @@ export default function HomeHero({
           </Link>
         ))}
       </div>}
+      {!term && (
+        <Link href="/solutions" className="mt-3 inline-flex text-[13px] font-medium text-sky-700 hover:underline">
+          按具体需求查看使用场景 →
+        </Link>
+      )}
       {!term && [["我的收藏", saved], ["最近使用", recent.filter(id => !saved.includes(id))]].map(([label, ids]) =>
         Array.isArray(ids) && ids.length > 0 && <div key={String(label)} className="mt-3 flex flex-wrap items-center gap-3 text-sm">
           <span className="text-slate-500">{label}</span>
           {ids.map(id => <Link key={id} className="py-1 text-sky-800 hover:underline" href={`/tools/${id}`}>{TOOLS.find(t => t.id === id)?.name}</Link>)}
         </div>)}
-
-      <div className="mt-5 flex flex-wrap items-center gap-3 text-[13px] text-slate-500">
-        <Link href="/recharge" className="font-medium text-sky-700 hover:underline">
-          已购卡密，去兑换
-        </Link>
-        <span>闲鱼搜索「{keyword || `${siteName}卡密`}」拍下后，到对应工具页输入卡密即可使用。</span>
-      </div>
+      <p className="mt-5 text-[13px] text-slate-500">
+        免费使用受每日额度、文件大小和单次处理数量限制；任务文件自动清理，请勿上传与处理目的无关的敏感信息。
+      </p>
     </section>
   );
 }

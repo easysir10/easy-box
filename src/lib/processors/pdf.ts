@@ -7,7 +7,7 @@ import { buildWatermark } from "./images";
 import { FONT_FAMILY, textWidth } from "../watermarkSvg";
 import type { ProcessCtx } from "./index";
 
-async function loadPdf(p: string): Promise<PDFDocument> {
+export async function loadPdf(p: string): Promise<PDFDocument> {
   const doc = await PDFDocument.load(await fs.promises.readFile(p), { ignoreEncryption: true });
   if (doc.isEncrypted) {
     // ignoreEncryption 只是跳过检查，加密文档拷页会得到空白内容，明确拒绝并退点

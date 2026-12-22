@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
-import { getTool } from "@/lib/pricing";
+import { FREE_SITE_MODE, getTool } from "@/lib/pricing";
 import { getJob, isJobUnlocked, queryLedgerBonus } from "@/lib/store";
 import { deleteJobFiles } from "@/lib/cleanup";
 import { listLockedFiles } from "@/lib/files";
@@ -34,13 +34,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     status: job.status,
     error: job.error,
     cost: job.cost,
+    billing: job.billing,
     bonus,
     outputs: job.outputs,
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
     expired: job.status === "done" && job.outputs.length === 0,
     previewFree: def?.previewFree || undefined,
-    unlockCost: def?.previewFree ? def.unlockCost : undefined,
+    unlockCost: def?.previewFree ? (FREE_SITE_MODE ? 0 : def.unlockCost) : undefined,
     unlocked,
     lockedOutputs: preview ? listLockedFiles(job.id) : undefined,
   });

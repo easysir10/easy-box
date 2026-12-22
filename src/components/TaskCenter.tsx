@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getTool, TOOLS, unlockActionLabel } from "@/lib/pricing";
 import ContinueResult from "./ContinueResult";
-import CardRedeemBox from "./CardRedeemBox";
 
 type JobRow = {
   cost: number;
@@ -38,7 +37,6 @@ export default function TaskCenter() {
   const [more, setMore] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState("");
-  const [balance, setBalance] = useState(0);
   const [now, setNow] = useState(Date.now);
   const sequence = useRef(0);
 
@@ -52,7 +50,6 @@ export default function TaskCenter() {
       const d = await r.json();
       if (current !== sequence.current) return;
       setNeedLogin(!user);
-      setBalance(user?.points ?? 0);
       setMore(!!d.more);
       setJobs(d.jobs ?? []);
       setError("");
@@ -74,7 +71,7 @@ export default function TaskCenter() {
 
   async function act(job: JobRow, unlock: boolean) {
     if (pending) return;
-    if (!confirm(unlock ? `确定使用 ${getTool(job.tool)?.unlockCost} 点解锁本次结果？` : "永久删除原件和所有结果？不可恢复，不退点。")) return;
+    if (!confirm(unlock ? "确定免费获取本次完整结果？" : "永久删除原件和所有结果？删除后不可恢复，任务记录会保留。")) return;
     setPending(job.id);
     try {
       const res = await fetch(`/api/jobs/${job.id}${unlock ? "/unlock" : ""}`, { method: unlock ? "POST" : "DELETE" });
@@ -119,7 +116,7 @@ export default function TaskCenter() {
 
       {needLogin ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center">
-          <p className="text-[14px] text-slate-600">登录、兑换卡密，或先试用免费工具后，即可在此查看任务。</p>
+          <p className="text-[14px] text-slate-600">登录，或先免费使用任意工具后，即可在此查看任务。</p>
           <Link href="/" className="mt-4 inline-flex h-10 items-center rounded-xl bg-sky-500 px-5 text-[13.5px] font-semibold text-white">
             去选择工具
           </Link>
@@ -150,7 +147,6 @@ export default function TaskCenter() {
                       {job.status === "done" ? "处理完成" : job.status === "failed" ? "处理失败" : job.status === "queued" ? "排队中" : "处理中"}
                       {" · "}
                       {new Date(job.finishedAt ?? job.createdAt).toLocaleString("zh-CN", { hour12: false })}
-                      {job.cost > 0 && ` · 提交 ${job.cost} 点`}
                       {job.hasFiles && job.finishedAt && !expired && ` · 剩余 ${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`}
                     </p>
                   </div>
@@ -175,10 +171,9 @@ export default function TaskCenter() {
                   <div className="mt-3 space-y-3 rounded-xl bg-amber-50 p-4 text-sm">
                     {["image-matting", "idphoto"].includes(job.tool) &&
                       <img src={`/api/jobs/${job.id}/preview`} alt="任务效果预览" className="max-h-48 max-w-full rounded-lg" />}
-                    <p>余额 {balance} 点 · {unlockActionLabel(tool)}</p>
-                    {balance < (tool.unlockCost ?? 0) ? <CardRedeemBox compact /> :
-                      <button disabled={!!pending} className="rounded-lg bg-sky-700 px-4 py-2 text-white disabled:opacity-50"
-                        onClick={() => void act(job, true)}>解锁完整结果</button>}
+                    <p>处理已完成，可免费获取完整结果</p>
+                    <button disabled={!!pending} className="rounded-lg bg-sky-700 px-4 py-2 text-white disabled:opacity-50"
+                      onClick={() => void act(job, true)}>{unlockActionLabel(tool)}</button>
                   </div>
                 )}
                 {job.status === "done" && !expired && files.length > 0 && (

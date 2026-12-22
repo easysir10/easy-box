@@ -233,6 +233,24 @@ export default function ToolIcon({
           <path d="M16 3l-2 18" />
         </svg>
       );
+    case "pdf-organize":
+      return (
+        <svg {...props}>
+          <rect x="4" y="3" width="12" height="16" rx="2" />
+          <path d="M8 8h4M8 12h4" />
+          <path d="M18 8h2v12a1 1 0 0 1-1 1h-8" />
+          <path d="m6 18 2 2-2 2" />
+        </svg>
+      );
+    case "pdf-to-images":
+      return (
+        <svg {...props}>
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <path d="M14 2v6h6" />
+          <circle cx="9" cy="13" r="1.5" />
+          <path d="m19 20-4-4-3 3-1-1-3 3" />
+        </svg>
+      );
     case "pdf2word":
       return (
         <svg {...props}>

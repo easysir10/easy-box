@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import JSZip from "jszip";
 import sharp from "sharp";
+import { PDFDocument } from "pdf-lib";
 import { jobLockedDir, listLockedFiles, listOutputFiles } from "./files";
 
 export async function assertJobQuality(
@@ -49,5 +50,21 @@ export async function assertJobQuality(
 
   if (toolId === "image-matting" && !listLockedFiles(jobId).length) {
     throw new Error("未生成抠图结果");
+  }
+
+  if (toolId === "pdf-organize") {
+    const pdf = outputs.find((o) => /\.pdf$/i.test(o.name));
+    if (!pdf) throw new Error("未生成整理后的 PDF");
+    const doc = await PDFDocument.load(fs.readFileSync(path.join(outputDir, pdf.name)), { ignoreEncryption: true });
+    if (doc.isEncrypted || doc.getPageCount() < 1) throw new Error("整理的 PDF 无效");
+  }
+
+  if (toolId === "pdf-to-images") {
+    const images = outputs.filter((o) => /\.(png|jpe?g)$/i.test(o.name));
+    if (!images.length) throw new Error("未生成 PDF 页面图片");
+    for (const image of images) {
+      const meta = await sharp(path.join(outputDir, image.name)).metadata();
+      if (!meta.width || !meta.height) throw new Error(`${image.name} 不是有效图片`);
+    }
   }
 }

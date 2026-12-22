@@ -31,22 +31,31 @@ export function resolveGhostscript(): string | null {
   return null;
 }
 
-function runGs(bin: string, args: string[]): Promise<void> {
+export function runGhostscript(
+  bin: string,
+  args: string[],
+  options: { timeoutMs?: number; label?: string } = {}
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 180000;
+  const label = options.label ?? "PDF 处理";
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     const timer = setTimeout(() => {
       p.kill("SIGKILL");
-      reject(new Error("PDF 压缩超时，请拆分后重试"));
-    }, 180000);
+      reject(new Error(`${label}超时，请拆分文件或降低图片清晰度后重试`));
+    }, timeoutMs);
     let err = "";
     p.stderr.on("data", (d: Buffer) => {
       err = (err + d.toString()).slice(-1000);
     });
-    p.on("error", (e) => reject(new Error(`PDF 压缩组件启动失败：${e.message}`)));
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`${label}组件启动失败：${e.message}`));
+    });
     p.on("close", (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(`PDF 压缩失败：${err.slice(-300) || `退出码 ${code}`}`));
+      else reject(new Error(`${label}失败：${err.slice(-300) || `退出码 ${code}`}`));
     });
   });
 }
@@ -66,7 +75,7 @@ export async function compressPdf(ctx: ProcessCtx): Promise<void> {
   const presets = ["/ebook", "/screen"];
   let lastSize = Infinity;
   for (const preset of presets) {
-    await runGs(gs, [
+    await runGhostscript(gs, [
       "-dSAFER",
       "-dPDFSTOPONERROR",
       "-sDEVICE=pdfwrite",
@@ -77,7 +86,7 @@ export async function compressPdf(ctx: ProcessCtx): Promise<void> {
       "-dBATCH",
       `-sOutputFile=${out}`,
       f.path,
-    ]);
+    ], { timeoutMs: 180000, label: "PDF 压缩" });
     lastSize = fs.existsSync(out) ? fs.statSync(out).size : 0;
     if (lastSize > 0 && lastSize <= targetBytes && lastSize < original.length) {
       const result = await PDFDocument.load(await fs.promises.readFile(out));

@@ -59,11 +59,15 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
   const layout = String(ctx.params.layout) !== "off";
   const targetKB = Math.max(0, Math.round(Number(ctx.params.targetKB) || 0));
   const minKB = Number(ctx.params.minKB ?? 0);
+  const personHeight = Math.min(90, Math.max(50, Math.round(Number(ctx.params.personHeight) || 72)));
+  const offsetX = Math.min(30, Math.max(-30, Math.round(Number(ctx.params.offsetX) || 0)));
+  const offsetY = Math.min(30, Math.max(-30, Math.round(Number(ctx.params.offsetY) || 0)));
   const input = await fs.promises.readFile(ctx.files[0]!.path);
 
   const cut = await removeBackground(input);
-  if (!cut.bbox) throw new Error("未检测到人物主体，请换一张清晰的正面照片");
-  const boxed = { ...cut, bbox: cut.bbox };
+  const detectedBox = cut.bbox;
+  if (!detectedBox) throw new Error("未检测到人物主体，请换一张清晰的正面照片");
+  const boxed = { ...cut, bbox: resolveSubjectBox(cut, detectedBox, ctx.params) };
 
   const lock = lockedDir(ctx.outputDir);
   fs.mkdirSync(lock, { recursive: true });
@@ -74,7 +78,7 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
   const layoutBgId = bgIds.includes("white") ? "white" : bgIds[0]!;
 
   for (const spec of specs) {
-    const cropped = await cropToSpec(boxed, spec);
+    const cropped = await cropToSpec(boxed, spec, { personHeight, offsetX, offsetY });
     for (const bid of bgIds) {
       const bg = BG_COLORS[bid]!;
       const photo = await jpegWithinKB(cropped, bg.hex, minKB, targetKB);
@@ -120,23 +124,60 @@ export async function makeIdPhoto(ctx: ProcessCtx): Promise<void> {
   fs.writeFileSync(path.join(ctx.outputDir, "证件照_免费下载_带水印.jpg"), freeBuf);
 }
 
+function clampBoxValue(value: number, max: number): number {
+  return Math.max(0, Math.min(max, Math.round(value)));
+}
+
+/** 浏览器 FaceDetector 可用时传入归一化人脸框；未传时回退到 u2net 主体包围盒。 */
+function resolveSubjectBox(
+  cut: Pick<Cutout, "width" | "height">,
+  fallback: NonNullable<Cutout["bbox"]>,
+  params: ProcessCtx["params"]
+): NonNullable<Cutout["bbox"]> {
+  const fx = Number(params.faceX);
+  const fy = Number(params.faceY);
+  const fw = Number(params.faceW);
+  const fh = Number(params.faceH);
+  if (![fx, fy, fw, fh].every(Number.isFinite) || fx < 0 || fy < 0 || fx > 1 || fy > 1 ||
+      fw < 0.02 || fh < 0.02 || fw > 1 || fh > 1 || fx + fw > 1.02 || fy + fh > 1.02) {
+    return fallback;
+  }
+  const left = fx * cut.width;
+  const top = fy * cut.height;
+  const right = (fx + fw) * cut.width;
+  const bottom = (fy + fh) * cut.height;
+  const faceW = right - left;
+  const faceH = bottom - top;
+  const centerX = (left + right) / 2;
+  const personTop = Math.max(0, top - faceH * 0.6);
+  const personBottom = Math.min(cut.height - 1, bottom + faceH * 3.4);
+  const halfW = Math.max(faceW * 1.6, (personBottom - personTop) * 0.34);
+  return {
+    x0: clampBoxValue(centerX - halfW, cut.width - 1),
+    x1: clampBoxValue(centerX + halfW, cut.width - 1),
+    y0: clampBoxValue(personTop, cut.height - 1),
+    y1: Math.max(clampBoxValue(personTop + 1, cut.height - 1), clampBoxValue(personBottom, cut.height - 1)),
+  };
+}
+
 /** 构图：头顶留 10%、人高占画面约 72%，按规格宽高比取景；保留透明通道以便换底色 */
 async function cropToSpec(
   cut: Cutout & { bbox: NonNullable<Cutout["bbox"]> },
-  spec: { width: number; height: number }
+  spec: { width: number; height: number },
+  tune: { personHeight: number; offsetX: number; offsetY: number }
 ): Promise<Buffer> {
   const { x0, y0, x1, y1 } = cut.bbox;
   const personH = y1 - y0 + 1;
   const aspect = spec.width / spec.height;
-  let cropH = personH / 0.72;
+  let cropH = personH / (tune.personHeight / 100);
   let cropW = cropH * aspect;
   if (cropW > cut.width) {
     cropW = cut.width;
     cropH = cropW / aspect;
   }
-  const cx = (x0 + x1 + 1) / 2;
+  const cx = (x0 + x1 + 1) / 2 + (tune.offsetX / 100) * cropW;
   let left = Math.round(cx - cropW / 2);
-  let top = Math.round(y0 - cropH * 0.1);
+  let top = Math.round(y0 - cropH * 0.1 + (tune.offsetY / 100) * cropH);
   left = Math.max(0, Math.min(left, cut.width - Math.round(cropW)));
   top = Math.max(0, Math.min(top, cut.height - Math.round(cropH)));
   const cw = Math.max(1, Math.min(Math.round(cropW), cut.width - left));

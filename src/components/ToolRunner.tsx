@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { ParamDef, ToolDef } from "@/lib/pricing";
-import { HEIC_UNSUPPORTED_TOOLS, nextToolsForFile, ONLINE_PURCHASE_ENABLED, unlockActionLabel } from "@/lib/pricing";
+import { HEIC_UNSUPPORTED_TOOLS, nextToolsForFile, unlockActionLabel } from "@/lib/pricing";
 import MediaRangeEditor, { type RangeValue } from "./MediaRangeEditor";
 import ToolPreview, { PREVIEW_TOOLS } from "./ToolPreview";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
-import CardRedeemBox from "@/components/CardRedeemBox";
 import { checkRequest, reusableFiles, type ResultFile } from "@/lib/jobRules";
 import ContinueResult from "./ContinueResult";
 import ToolTemplates, { rememberSuccess } from "./ToolTemplates";
+import { trackClientEvent } from "@/lib/analyticsClient";
+import { clearUploadResume, uploadFileInChunks } from "@/lib/chunkUploadClient";
+import MattingEditor from "./MattingEditor";
 
 /** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
 const RANGE_TOOLS: Record<string, { kind: "audio" | "video"; optional: boolean }> = {
@@ -84,11 +86,16 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     for (const p of tool.params) init[p.key] = String(p.default);
     return init;
   });
+  const [previewHints, setPreviewHints] = useState<Record<string, string>>({});
+  const handlePreviewHints = useCallback((next: Record<string, string>) => {
+    setPreviewHints(next);
+  }, []);
   const [files, setFiles] = useState<File[]>([]);
   const [source, setSource] = useState<{ id: string; files: ResultFile[]; retry?: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const upload = useRef<XMLHttpRequest | null>(null);
+  const chunkAbort = useRef<AbortController | null>(null);
   const [submittedBytes, setSubmittedBytes] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [job, setJob] = useState<JobState | null>(null);
@@ -96,7 +103,6 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const [err, setErr] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [user, setUser] = useState<UserInfo | null | undefined>(undefined);
-  const [taskBonus, setTaskBonus] = useState(0);
   const [history, setHistory] = useState<HistoryJob[] | null>(null);
   const [deleting, setDeleting] = useState("");
   const [unlocking, setUnlocking] = useState(false);
@@ -163,9 +169,8 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const loadUser = useCallback(async () => {
     try {
       const r = await fetch("/api/auth/me");
-      const d = (await r.json()) as { user: UserInfo | null; taskBonus?: number };
+      const d = (await r.json()) as { user: UserInfo | null };
       setUser(d.user);
-      if (typeof d.taskBonus === "number") setTaskBonus(d.taskBonus);
     } catch {
       // ignore network error
     }
@@ -190,6 +195,14 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const preset: Record<string, string> = {};
+    for (const p of tool.params) {
+      const raw = params.get(p.key);
+      if (raw === null) continue;
+      if (p.options && !p.options.some((o) => String(o.value) === raw)) continue;
+      preset[p.key] = raw;
+    }
+    if (Object.keys(preset).length > 0) setParams((prev) => ({ ...prev, ...preset }));
     try {
       const recent = JSON.parse(localStorage.getItem("tb:recent") || "[]") as string[];
       localStorage.setItem("tb:recent", JSON.stringify([tool.id, ...recent.filter(id => id !== tool.id)].slice(0, 6)));
@@ -254,6 +267,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   function pickFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
     const incoming = Array.from(list);
+    let accepted = 0;
     const maxBytes = tool.maxSizeMB * 1024 * 1024;
     const maxTotalMB = tool.maxTotalMB ?? tool.maxSizeMB;
     const reasons: string[] = [];
@@ -273,8 +287,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     }
 
     if (pool.length > 0) {
+      setPreviewHints({});
       if (!tool.multiple) {
         setFiles(pool.slice(0, 1));
+        accepted = Math.min(1, pool.length);
       } else {
         const maxTotalBytes = maxTotalMB * 1024 * 1024;
         const kept = [...files];
@@ -289,12 +305,20 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           }
         }
         setFiles(kept);
+        accepted = kept.length - files.length;
         if (dropped > 0) {
           reasons.push(`超出「最多 ${tool.maxFiles} 个 / 总大小 ≤ ${maxTotalMB}MB」限制，已忽略 ${dropped} 个`);
         }
       }
     }
 
+    if (accepted > 0) {
+      trackClientEvent("file_selected", {
+        path: `/tools/${tool.id}`,
+        tool: tool.id,
+        meta: { count: accepted },
+      });
+    }
     setErr(reasons.join("；"));
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
@@ -326,6 +350,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   function resetAll() {
     setSource(null);
     setFiles([]);
+    setPreviewHints({});
     clearThumbs();
     setJob(null);
     setErr("");
@@ -335,7 +360,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   function deleteButton(id: string) {
     return (
       <button type="button" disabled={!!deleting || unlocking} onClick={async () => {
-        if (!window.confirm("永久删除本次任务的服务器原文件、预览和全部结果？删除后不可恢复，保留任务及点数记录，不退点。")) return;
+        if (!window.confirm("永久删除本次任务的服务器原文件、预览和全部结果？删除后不可恢复，任务记录会保留。")) return;
         setDeleting(id);
         try {
           const r = await fetch(`/api/jobs/${id}`, { method: "DELETE" });
@@ -358,37 +383,56 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     if (submitting || !inputs.length || issue) return;
     setSubmitting(true);
     setErr("");
+    setNotice("");
     try {
-      if (effectiveCost > 0) {
-        const me = await fetch("/api/auth/me", { cache: "no-store" });
-        if (!me.ok) throw new Error("无法确认余额，请重试");
-        const current = (await me.json()).user as UserInfo | null;
-        setUser(current);
-        if (!current || current.id !== user?.id || current.points < effectiveCost) {
-          throw new Error("账号已变化或点数不足，请核对后再提交，文件尚未上传");
-        }
-      }
       for (const p of tool.params) {
         if (visible(p) && p.required && !String(params[p.key] ?? "").trim()) {
           throw new Error(`请填写「${p.label}」`);
         }
       }
+      const uploadIds: string[] = [];
+      const uploadTotal = files.reduce((sum, f) => sum + f.size, 0);
+      if (files.length > 0) {
+        chunkAbort.current = new AbortController();
+        let uploadedBefore = 0;
+        setProgress(0);
+        for (const file of files) {
+          const result = await uploadFileInChunks(file, {
+            tool: tool.id,
+            fileCount: files.length,
+            totalBytes: uploadTotal,
+            signal: chunkAbort.current.signal,
+            onProgress: (loaded) => {
+              const pct = uploadTotal > 0
+                ? Math.min(99, Math.floor(((uploadedBefore + loaded) * 100) / uploadTotal))
+                : 99;
+              setProgress(pct);
+            },
+          });
+          uploadIds.push(result.uploadId);
+          if (result.resumed) setNotice(`已从上次中断处继续上传：${file.name}`);
+          uploadedBefore += file.size;
+        }
+        setProgress(100);
+      }
       const fd = new FormData();
       fd.set("tool", tool.id);
-      fd.set("params", JSON.stringify(params));
+      fd.set("params", JSON.stringify({ ...params, ...previewHints }));
       if (source) {
         fd.set("fromJob", source.id);
         if (source.retry) fd.set("retry", "1");
         for (const f of source.files) fd.append("sourceName", f.name);
       }
-      for (const f of files) fd.append("files", f);
+      if (uploadIds.length > 0) fd.set("uploadIds", JSON.stringify(uploadIds));
       const id = await new Promise<string>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         upload.current = xhr;
         xhr.open("POST", "/api/jobs");
         xhr.responseType = "json";
         xhr.upload.onprogress = e => {
-          if (e.lengthComputable) setProgress(Math.floor(e.loaded * 100 / e.total));
+          if (uploadIds.length === 0 && e.lengthComputable) {
+            setProgress(Math.floor(e.loaded * 100 / e.total));
+          }
         };
         xhr.onload = () => xhr.status === 200 && xhr.response?.jobId ? resolve(xhr.response.jobId)
           : reject(new Error(xhr.response?.error || "提交失败，请查看任务中心"));
@@ -397,6 +441,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
         setProgress(0);
         xhr.send(fd);
       });
+      for (const file of files) clearUploadResume(tool.id, file);
       setSubmittedBytes(totalBytes);
       startPolling(id);
       void loadUser();
@@ -407,6 +452,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     } finally {
       setProgress(null);
       upload.current = null;
+      chunkAbort.current = null;
     }
   }
 
@@ -453,12 +499,12 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     try {
       const r = await fetch(`/api/jobs/${jobId}/unlock`, { method: "POST" });
       const d = (await r.json()) as { unlocked?: boolean; error?: string };
-      if (!r.ok || !d.unlocked) throw new Error(d.error || "解锁失败");
+      if (!r.ok || !d.unlocked) throw new Error(d.error || "获取完整结果失败");
       await fetchJob(jobId);
       void loadHistory();
       window.dispatchEvent(new Event("tb:refresh"));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "解锁失败");
+      setErr(e instanceof Error ? e.message : "获取完整结果失败");
     } finally {
       setUnlocking(false);
     }
@@ -467,12 +513,12 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const busy = job !== null && (job.status === "queued" || job.status === "processing");
   const inputs = [...(source?.files ?? []), ...files];
   const totalBytes = inputs.reduce((sum, f) => sum + f.size, 0);
-  const effectiveCost = tool.previewFree ? 0 : tool.cost;
   const issue = checkRequest(tool, params, inputs.map(f => f.size)) ||
     (inputs.length > tool.maxFiles || totalBytes > (tool.maxTotalMB ?? tool.maxSizeMB) * 1048576 ? "文件数量或体积超限" : "");
-  const blocked = effectiveCost > 0 && (!user || user.points < effectiveCost);
   const resultImage = job?.outputs.find(o => /\.(png|jpe?g|webp)$/i.test(o.name));
-  const insufficientPoints = user !== undefined && user !== null && user.points < effectiveCost;
+  const mattingPng = tool.id === "image-matting" && job?.unlocked
+    ? job.lockedOutputs?.find((o) => /\.png$/i.test(o.name))
+    : undefined;
   const hasParams = tool.params.length > 0;
   const isParamsModified = tool.params.some(
     (p) => (params[p.key] ?? "") !== String(p.default)
@@ -532,67 +578,18 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           </div>
         </div>
 
-        {tool.previewFree ? (
-          <div className="flex shrink-0 flex-col items-start gap-0.5 self-start rounded-xl bg-amber-50 px-4 py-2.5 ring-1 ring-inset ring-amber-200/80 sm:self-auto">
-            <span className="text-[12.5px] text-amber-700">预览免费 · 解锁完整结果</span>
-            <span className="text-[20px] font-bold leading-6 tabular-nums text-amber-800">
-              {tool.unlockCost}
-              <span className="ml-1 text-[12.5px] font-medium text-amber-700">点/次</span>
-            </span>
-          </div>
-        ) : tool.cost === 0 ? (
-          <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-emerald-500 px-4 py-2.5 text-white sm:self-auto">
-            <span className="text-[12.5px] text-emerald-50">完全</span>
-            <span className="text-[20px] font-bold leading-6">免费</span>
-            <span className="text-[12.5px] text-emerald-50">不扣点</span>
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-sky-50 px-4 py-2.5 ring-1 ring-inset ring-sky-200/80 sm:self-auto">
-            <span className="text-[12.5px] text-sky-600">消耗</span>
-            <span className="text-[20px] font-bold tabular-nums text-sky-700">
-              {tool.cost}
-            </span>
-            <span className="text-[12.5px] text-sky-600">点/次</span>
-          </div>
-        )}
+        <div className="flex shrink-0 items-baseline gap-1.5 self-start rounded-xl bg-emerald-500 px-4 py-2.5 text-white sm:self-auto">
+          <span className="text-[12.5px] text-emerald-50">全部工具</span>
+          <span className="text-[20px] font-bold leading-6">免费</span>
+          <span className="text-[12.5px] text-emerald-50">每日有额度</span>
+        </div>
       </div>
 
-      {/* Login / Points Hint Banner */}
+      {/* 免费模式提示 */}
       {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
-      {user === null && (tool.cost === 0 || tool.previewFree) && (
+      {user === null && (
         <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-5 py-3.5 text-[14px] text-emerald-900">
-          {tool.previewFree
-            ? "无需登录即可免费预览效果。满意后再兑换卡密解锁下载。"
-            : "无需登录即可免费使用，每天有次数限制。"}
-        </div>
-      )}
-
-      {user === null && tool.cost > 0 && !tool.previewFree && (
-        <div className="space-y-3 rounded-xl border border-sky-200/80 bg-sky-50/70 px-5 py-4 text-[14px] text-sky-900">
-          <p>本工具按次扣点。可直接在此兑换卡密，无需注册；也可以登录后使用账户点数。</p>
-          <CardRedeemBox compact onSuccess={setNotice} />
-          <button
-            type="button"
-            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}
-            className="text-[13px] font-medium text-sky-700 hover:underline"
-          >
-            已有账号，去登录
-          </button>
-        </div>
-      )}
-
-      {insufficientPoints && user && (
-        <div className="flex flex-col gap-3 rounded-xl border border-red-200/80 bg-red-50/70 px-5 py-3.5 text-[14px] text-red-700 sm:flex-row sm:items-center sm:justify-between">
-          <span>
-            当前剩余 <b className="tabular-nums">{user.points}</b> 点，本工具每次需消耗{" "}
-            <b className="tabular-nums">{tool.cost}</b> 点。
-            {ONLINE_PURCHASE_ENABLED
-              ? "可以在充值页在线购买，或兑换闲鱼购买的卡密。"
-              : "请回闲鱼购买卡密，到兑换页输入卡密兑换点数。"}
-          </span>
-          <div className="w-full sm:max-w-md">
-            <CardRedeemBox compact onSuccess={setNotice} />
-          </div>
+          无需登录即可免费使用，每天有次数限制。登录后可以跨设备保存任务记录。
         </div>
       )}
 
@@ -740,7 +737,12 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
             </div>
             </div>
             {files[0] && PREVIEW_TOOLS.has(tool.id) && (
-              <ToolPreview toolId={tool.id} file={files[0]} params={params} />
+              <ToolPreview
+                toolId={tool.id}
+                file={files[0]}
+                params={params}
+                onHints={tool.id === "idphoto" ? handlePreviewHints : undefined}
+              />
             )}
           </div>
         )}
@@ -919,7 +921,17 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               <div className="mt-4 flex items-center gap-3 text-sm">
                 <progress max={100} value={progress} className="min-w-0 flex-1 accent-sky-600" />
                 {progress === 100 ? "正在提交…" : `上传 ${progress}%`}
-                {progress < 100 && <button className="text-red-700" onClick={() => upload.current?.abort()}>取消上传</button>}
+                {progress < 100 && (
+                  <button
+                    className="text-red-700"
+                    onClick={() => {
+                      chunkAbort.current?.abort();
+                      upload.current?.abort();
+                    }}
+                  >
+                    取消上传
+                  </button>
+                )}
               </div>
             )}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6">
@@ -927,7 +939,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                 <button
                   type="button"
                   onClick={submit}
-                  disabled={busy || submitting || !inputs.length || blocked || !!issue}
+                  disabled={busy || submitting || !inputs.length || !!issue}
                   className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-sky-500 px-7 text-[14.5px] font-semibold text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   {busy || submitting ? (
@@ -936,20 +948,11 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                       处理中…
                     </>
                   ) : (
-                    <>
-                      {blocked ? "请先登录或兑换点数" : tool.previewFree
-                        ? "免费生成预览"
-                        : tool.cost === 0
-                          ? "开始处理（免费）"
-                          : `开始处理（扣 ${tool.cost} 点）`}
-                    </>
+                    <>{tool.previewFree ? "免费生成结果" : "开始处理（免费）"}</>
                   )}
                 </button>
                 <span className="text-[13px] text-slate-400">
-                  失败自动退点
-                  {user && tool.cost > 0 && !tool.previewFree && taskBonus > 0 && (
-                    <> · 首次扣点任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点</>
-                  )}
+                  免费使用 · 失败返还账号额度 · 每日免费额度有限
                 </span>
               </div>
 
@@ -996,11 +999,6 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           <p className="mt-0.5 text-[13px] text-slate-400">
                             耗时 {elapsed} 秒 · 文件 24 小时内可重复下载
                           </p>
-                          {job.bonus ? (
-                            <p className="mt-1 text-[12.5px] font-medium text-emerald-600">
-                              首次任务奖励 +{job.bonus} 点已自动入账（右上角菜单「点数明细」可查全部流水）
-                            </p>
-                          ) : null}
                         </div>
                         <button
                           type="button"
@@ -1020,7 +1018,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                       {tool.previewFree && !TEXT_PREVIEW[tool.id] && (
                         <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5">
                           <p className="mb-2.5 text-[12.5px] text-slate-400">
-                            效果预览（页面直接查看、无水印；下方免费下载为带水印版，高清原件解锁后下载）
+                            效果预览（页面可直接查看；点击免费获取即可下载完整原件）
                           </p>
                           <div className={`grid gap-3 ${files[0] && showThumbs ? "sm:grid-cols-2" : ""}`}>
                             {files[0] && showThumbs && thumbFor(files[0]) && (
@@ -1115,7 +1113,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                                   job.unlocked ? "text-emerald-800" : "text-amber-900"
                                 }`}
                               >
-                                {job.unlocked ? "可下载文件（已解锁）" : "解锁后可下载"}
+                                {job.unlocked ? "完整结果（已获取）" : "获取完整结果"}
                               </p>
                               <p
                                 className={`mt-0.5 text-[12.5px] ${
@@ -1124,20 +1122,20 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                               >
                                 {job.unlocked
                                   ? "以下文件可直接下载，24 小时内有效"
-                                  : `预览免费。当前余额 ${user?.points ?? 0} 点，解锁需 ${job.unlockCost ?? tool.unlockCost} 点`}
+                                  : "处理已完成，点击即可免费获取完整文件。"}
                               </p>
                             </div>
                             {!job.unlocked && (
                               <button
                                 type="button"
                                 onClick={() => unlock(job.id)}
-                                disabled={unlocking || !user || user.points < (job.unlockCost ?? tool.unlockCost ?? 0)}
+                                disabled={unlocking || !user}
                                 className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg bg-amber-500 px-4 text-[13px] font-medium text-white transition hover:bg-amber-600 disabled:opacity-50"
                               >
                                 {unlocking ? (
                                   <>
                                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                                    解锁中…
+                                    获取中…
                                   </>
                                 ) : (
                                   <>{unlockActionLabel(tool)}</>
@@ -1173,7 +1171,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                                   <p className="truncate text-slate-500">
                                     {o.name}（{fmtSize(o.size)}）
                                   </p>
-                                  <span className="shrink-0 text-[12px] text-amber-800">解锁后可下载</span>
+                                  <span className="shrink-0 text-[12px] text-amber-800">获取后可下载</span>
                                 </li>
                               )
                             )}
@@ -1181,16 +1179,21 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                         </div>
                       )}
 
+                      {mattingPng && (
+                        <MattingEditor
+                          key={`${job.id}:${mattingPng.name}`}
+                          jobId={job.id}
+                          cutoutName={mattingPng.name}
+                        />
+                      )}
+                      {tool.id === "image-matting" && job.unlocked && !mattingPng && (
+                        <p className="rounded-xl bg-slate-50 p-3 text-[12.5px] text-slate-500">
+                          当前是白底 JPG；局部擦除/恢复仅支持透明底 PNG。需要手工修边时，请选择透明底重新生成，修复后再转换格式。
+                        </p>
+                      )}
+
                       <ContinueResult key={job.id} job={job} tool={tool.id} />
 
-                      {tool.previewFree && !job.unlocked && (user?.points ?? 0) < (job.unlockCost ?? tool.unlockCost ?? 0) && (
-                        <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-4">
-                          <p className="mb-2 text-[13px] text-sky-900">点数不足，可在此兑换卡密后解锁。</p>
-                          <CardRedeemBox compact onSuccess={setNotice} />
-                          {user?.isTrial && <button type="button" className="mt-3 text-sm text-sky-800 underline"
-                            onClick={() => window.dispatchEvent(new Event("tb:focus-login"))}>登录已有账号并带入预览</button>}
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1202,16 +1205,14 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                   <p className="font-semibold">处理失败</p>
                   <p className="mt-1 text-[13px] text-red-600">
                     {job.error || "未知错误"}
-                    {tool.cost > 0 && !tool.previewFree
-                      ? "。本次消耗的点数已自动退回。"
-                      : "。本次未扣点数。"}
+                    {"。"}本次处理已返还账号额度。
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px]">
                     <Link
                       href={`/feedback?type=bug&tool=${tool.id}`}
                       className="inline-flex h-8.5 items-center rounded-lg bg-red-500 px-4 font-medium text-white transition hover:bg-red-600"
                     >
-                      反馈问题 · 核实后补偿点数
+                      反馈问题
                     </Link>
                     <button
                       type="button"
@@ -1329,7 +1330,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                           disabled={unlocking}
                           className="inline-flex h-8 items-center rounded-lg border border-amber-300 bg-amber-50 px-3 text-[12.5px] font-medium text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
                         >
-                          {unlocking ? "解锁中…" : unlockActionLabel(tool)}
+                          {unlocking ? "获取中…" : unlockActionLabel(tool)}
                         </button>
                       )}
                     </div>
@@ -1347,7 +1348,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   );
 }
 
-/** 文本型结果内嵌展示（OCR/字幕）：免费看截断版，解锁后拉取全文直接展示 */
+/** 文本型结果内嵌展示（OCR/字幕）：先看预览，获取完整结果后拉取全文。 */
 function OcrTextBlock({
   jobId,
   unlocked,
