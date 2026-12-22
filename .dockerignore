@@ -1,7 +1,11 @@
 node_modules
+.git
+.smoke-*
+.env.*
 .next
 .data
 models
+_verify
 *.log
 .env
 .env.local

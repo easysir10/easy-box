@@ -14,7 +14,7 @@ const SOFFICE_CANDIDATES = [
   "C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe",
 ];
 
-function resolveSoffice(): string {
+export function resolveSoffice(): string {
   if (process.env.SOFFICE_PATH) return process.env.SOFFICE_PATH;
   for (const c of SOFFICE_CANDIDATES) {
     if (fs.existsSync(c)) return c;

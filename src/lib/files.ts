@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import JSZip from "jszip";
 
-export const DATA_DIR = path.join(process.cwd(), ".data");
+export const DATA_DIR = path.resolve(process.env.EASYBOX_DATA_DIR || ".data");
 export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 export const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
 
@@ -66,5 +66,6 @@ export function listOutputFiles(dir: string): { name: string; size: number }[] {
     .map((name) => ({ name, p: path.join(dir, name) }))
     .filter((e) => fs.statSync(e.p).isFile())
     .map((e) => ({ name: e.name, size: fs.statSync(e.p).size }))
-    .sort((a, b) => a.name.localeCompare(b.name, "zh"));
+    .sort((a, b) => Number(b.name.endsWith(".zip")) - Number(a.name.endsWith(".zip")) ||
+      a.name.localeCompare(b.name, "zh", { numeric: true }));
 }

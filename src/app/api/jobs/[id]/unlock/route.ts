@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { getTool } from "@/lib/pricing";
-import { getJob, getXianyuKeyword, isJobUnlocked, removeJobUnlock, spendPoints, unlockJob } from "@/lib/store";
+import { getJob, getXianyuKeyword, unlockJob } from "@/lib/store";
 
 export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -14,14 +14,9 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
   if (job.status !== "done") return NextResponse.json({ error: "处理完成后再解锁" }, { status: 400 });
   const cost = tool.unlockCost ?? 0;
 
-  // 先占解锁位再扣点：主键唯一性天然防并发重复扣点；占位成功但余额不足则回滚占位
-  const inserted = await unlockJob(user.id, job.id);
-  if (!inserted) {
-    return NextResponse.json({ unlocked: true, alreadyUnlocked: true, pointsLeft: user.points });
-  }
-  const balance = cost > 0 ? await spendPoints(user.id, cost, "unlock", job.id) : user.points;
-  if (balance === null) {
-    await removeJobUnlock(job.id);
+  const result = await unlockJob(user.id, job.id, cost);
+  if (result === "expired") return NextResponse.json({ error: "文件已删除或过期" }, { status: 410 });
+  if (result === null) {
     const keyword = await getXianyuKeyword();
     const tail = keyword ? `；也可回闲鱼搜索「${keyword}」拍卡密` : "";
     return NextResponse.json(
@@ -29,5 +24,5 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       { status: 400 }
     );
   }
-  return NextResponse.json({ unlocked: true, pointsLeft: balance });
+  return NextResponse.json(result);
 }

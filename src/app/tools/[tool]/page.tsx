@@ -5,6 +5,7 @@ import { getTool, TOOLS } from "@/lib/pricing";
 import { SITE } from "@/lib/site";
 import ToolRunner from "@/components/ToolRunner";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
+import PriceBadge, { accessAccentClass } from "@/components/PriceBadge";
 
 export async function generateMetadata({
   params,
@@ -57,7 +58,7 @@ export default async function ToolPage({
                 <Link
                   key={t.id}
                   href={`/tools/${t.id}`}
-                  className="group flex items-center gap-3 rounded-xl border border-slate-200/80 bg-white p-3.5 transition hover:border-sky-300 hover:bg-sky-50/20"
+                  className={`group flex items-center gap-3 rounded-xl border border-slate-200/80 border-l-[3px] bg-white p-3.5 transition hover:border-slate-300 hover:bg-slate-50/60 ${accessAccentClass(t)}`}
                 >
                   <span
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${theme.iconBg} ${theme.iconText}`}
@@ -69,13 +70,7 @@ export default async function ToolPage({
                       <p className="truncate text-sm font-medium text-slate-800 group-hover:text-sky-600">
                         {t.name}
                       </p>
-                      <span
-                        className={`shrink-0 text-xs tabular-nums ${
-                          t.previewFree || t.cost === 0 ? "text-emerald-600" : "text-sky-600"
-                        }`}
-                      >
-                        {t.previewFree ? "预览免费" : t.cost === 0 ? "免费" : `${t.cost} 点`}
-                      </span>
+                      <PriceBadge tool={t} compact />
                     </div>
                     <p className="truncate text-xs text-slate-400">{t.tagline}</p>
                   </div>

@@ -1,10 +1,18 @@
 import fs from "fs";
 import path from "path";
-import { listFinishedJobs, purgeEmailCodes, purgeSmsCodes, updateJob } from "./store";
+import { clearJobFiles, listFinishedJobs, purgeEmailCodes, purgeSmsCodes } from "./store";
 import { jobOutputDir, jobUploadDir, OUTPUT_DIR, UPLOAD_DIR } from "./files";
 
 const RETAIN_MS = 24 * 3600 * 1000;
 const ORPHAN_MS = 48 * 3600 * 1000;
+
+export function deleteJobFiles(id: string, userId: number) {
+  return clearJobFiles(id, userId, async () => {
+    for (const dir of [jobUploadDir(id), jobOutputDir(id)]) {
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 2 });
+    }
+  });
+}
 
 export function startCleanup() {
   const g = globalThis as unknown as { __tbCleanupStarted?: boolean };
@@ -28,11 +36,7 @@ async function sweepOnce() {
   for (const job of await listFinishedJobs(now - RETAIN_MS, 500)) {
     const finished = job.finishedAt ?? job.createdAt;
     if ((job.status === "done" || job.status === "failed") && now - finished > RETAIN_MS) {
-      fs.rmSync(jobUploadDir(job.id), { recursive: true, force: true });
-      fs.rmSync(jobOutputDir(job.id), { recursive: true, force: true });
-      if (job.outputs.length > 0) {
-        await updateJob(job.id, { outputs: [] });
-      }
+      await deleteJobFiles(job.id, job.userId).catch((e) => console.error("cleanup", job.id, e));
     }
   }
   for (const root of [UPLOAD_DIR, OUTPUT_DIR]) {

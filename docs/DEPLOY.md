@@ -29,7 +29,7 @@ docker run -d --name easy-box \
   easy-box
 ```
 
-镜像内已包含 ffmpeg（ffmpeg-static）和中文字体（水印依赖）。
+镜像内已包含 ffmpeg（ffmpeg-static）、中文字体（水印依赖）、LibreOffice（Office 转 PDF）、whisper.cpp（视频转字幕）。构建时会下载 AI 模型（u2net + OCR 语言包 + whisper ggml-small，合计约 650MB）；构建机无外网时可删掉 Dockerfile 里的 `download-models` 那一行，改为运行时挂载 `models/` 卷。磁盘请预留：LibreOffice 约 +500MB，模型约 +650MB。
 
 ## 方式二：宝塔 / PM2 直跑
 
@@ -42,6 +42,8 @@ pm2 start npm --name easy-box -- start
 - Node ≥ 20（推荐 22）。
 - Linux 需安装 ffmpeg：`apt install ffmpeg`（或继续用内置 ffmpeg-static，无需安装）。
 - 水印是中文时需要系统有中文字体：`apt install fonts-noto-cjk`。
+- Office 转 PDF 需安装 LibreOffice：`apt install libreoffice`（可用 `SOFFICE_PATH` 指定路径）。
+- 视频转字幕需编译 whisper.cpp（v1.7.6，产物 `whisper-cli`）并用 `WHISPER_PATH` 指向它；运行时还要 `libgomp1`。AI 模型：`npm run download:models`。
 
 ## 反向代理 + HTTPS
 

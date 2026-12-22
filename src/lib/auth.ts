@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
-import { findUserById, isGuestUsername, type User } from "./store";
+import { findUserById, isGuestUsername, transferTrialJobs, type User } from "./store";
 import { adminPassword, hasPasswordHash } from "./password";
 
 export const USER_COOKIE = "tb_session";
@@ -53,6 +53,14 @@ export function sessionCookieOptions() {
     path: "/",
     maxAge: SESSION_TTL_MS / 1000,
   };
+}
+
+export async function switchAccount(req: Request, target: User) {
+  if (target.role === "user" && req.headers.get("X-Transfer-Trial") === "yes") {
+    const current = await currentUser();
+    if (current) await transferTrialJobs(current.id, target.id);
+  }
+  (await cookies()).set(USER_COOKIE, makeSessionToken(target.id), sessionCookieOptions());
 }
 
 /** 管理员 = users 表里 role='admin' 的账号（首次启动由 ADMIN_USERNAME / ADMIN_PASSWORD 内置） */

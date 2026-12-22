@@ -16,11 +16,14 @@ export type ParamDef = {
 export type ToolCategory = "media" | "pdf" | "image" | "other";
 
 export const TOOL_CATEGORIES: { id: "all" | ToolCategory; label: string }[] = [
-  { id: "all", label: "全部工具" },
-  { id: "media", label: "音视频处理" },
+  { id: "all", label: "全部" },
+  { id: "media", label: "音视频" },
   { id: "pdf", label: "PDF 文档" },
-  { id: "image", label: "图片批量" },
+  { id: "image", label: "图片处理" },
+  { id: "other", label: "效率工具" },
 ];
+
+export type ToolAccess = "free" | "preview" | "paid";
 
 export type ToolDef = {
   id: string;
@@ -45,14 +48,20 @@ export type ToolDef = {
   unlockCost?: number;
 };
 
+export function getToolAccess(tool: Pick<ToolDef, "cost" | "previewFree">): ToolAccess {
+  if (tool.previewFree) return "preview";
+  if (tool.cost === 0) return "free";
+  return "paid";
+}
+
 export const TOOLS: ToolDef[] = [
   {
     id: "video-compress",
     name: "视频压缩",
     emoji: "🎬",
     category: "media",
-    tagline: "微信发不出去？压到能发为止",
-    desc: "输出 MP4(H.264+AAC)，兼容微信/QQ/网盘传输，可选压缩强度",
+    tagline: "可按画质压缩，也可压到指定大小",
+    desc: "输出 MP4(H.264+AAC)，可按压缩强度处理，也可指定目标大小（如 20MB）",
     cost: 2,
     accept: "video/*",
     multiple: false,
@@ -60,15 +69,38 @@ export const TOOLS: ToolDef[] = [
     maxSizeMB: 300,
     params: [
       {
+        key: "mode",
+        label: "压缩方式",
+        type: "select",
+        default: "level",
+        options: [
+          { value: "level", label: "按画质强度" },
+          { value: "target", label: "压到指定大小" },
+        ],
+      },
+      {
         key: "level",
         label: "压缩强度",
         type: "select",
         default: "balanced",
+        showIf: { key: "mode", equals: "level" },
         options: [
           { value: "high", label: "高清优先（体积略大）" },
           { value: "balanced", label: "均衡（推荐）" },
           { value: "extreme", label: "极限压缩（画质有损）" },
         ],
+      },
+      {
+        key: "targetMB",
+        label: "目标大小（MB）",
+        type: "number",
+        default: 20,
+        min: 5,
+        max: 200,
+        step: 1,
+        required: true,
+        showIf: { key: "mode", equals: "target" },
+        help: "如微信发送可先试 20 或 25；无法达到时会提示提高目标或缩短视频",
       },
     ],
     enabled: true,
@@ -479,6 +511,17 @@ export const TOOLS: ToolDef[] = [
     maxTotalMB: 100,
     params: [
       { key: "targetKB", label: "目标大小（KB）", type: "number", default: 50, min: 5, max: 2000, step: 5, required: true, help: "如报名系统要求不超过 50KB 就填 50" },
+      {
+        key: "keepPixels",
+        label: "保持像素尺寸",
+        type: "select",
+        default: "off",
+        options: [
+          { value: "off", label: "必要时缩小尺寸" },
+          { value: "on", label: "保持宽高，只降画质" },
+        ],
+        help: "报名系统若同时限制像素和 KB，请选保持宽高",
+      },
     ],
     enabled: true,
     phase: 1,
@@ -587,19 +630,37 @@ export const TOOLS: ToolDef[] = [
 
   // ---- 二期 / 三期占位（后台可随时启用新模块）----
   {
-    id: "pdf2word",
-    name: "PDF 转 Word",
-    emoji: "📝",
+    id: "pdf-compress",
+    name: "PDF 压缩",
+    emoji: "🗜️",
     category: "pdf",
-    tagline: "可编辑文档转换",
-    desc: "基于 LibreOffice 的文档转换（二期上线）",
+    tagline: "压到指定大小，方便上传",
+    desc: "降低 PDF 中的图片分辨率以满足上传限制，保留页数。请保留原件，含签名、表单的文档不建议转换。",
     cost: 2,
     accept: "application/pdf,.pdf",
     multiple: false,
     maxFiles: 1,
     maxSizeMB: 100,
+    params: [
+      { key: "targetMB", label: "目标大小（MB）", type: "number", default: 10, min: 1, max: 100, step: 1, required: true },
+    ],
+    enabled: true,
+    phase: 3,
+  },
+  {
+    id: "pdf2word",
+    name: "PDF 转 Word",
+    emoji: "📝",
+    category: "pdf",
+    tagline: "文字层提取，可编辑文档",
+    desc: "提取 PDF 文字层，按页序生成可编辑的 Word 文档（保留段落文字，不含复杂排版；扫描件请改用「图片文字识别」）",
+    cost: 3,
+    accept: "application/pdf,.pdf",
+    multiple: false,
+    maxFiles: 1,
+    maxSizeMB: 100,
     params: [],
-    enabled: false,
+    enabled: true,
     phase: 2,
   },
   {
@@ -640,7 +701,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪪",
     category: "image",
     tagline: "AI 换底色 / 一寸二寸排版",
-    desc: "AI 智能抠图换底色，输出一寸/二寸/小二寸标准照与六寸排版照；照片 24 小时后自动删除。预览免费，下载高清需解锁",
+    desc: "AI 换底色并按一寸/二寸或自定义像素出图，可限制 KB、生成六寸排版和规格检查。报名要求请自行核对。预览免费，下载高清需解锁",
     cost: 0,
     previewFree: true,
     unlockCost: 4,
@@ -658,8 +719,14 @@ export const TOOLS: ToolDef[] = [
           { value: "1inch", label: "一寸 295×413（简历/考试报名）" },
           { value: "2inch", label: "二寸 413×579（签证/职称）" },
           { value: "s2inch", label: "小二寸 413×531（部分考试/护照）" },
+          { value: "all", label: "三种规格都出（一寸+二寸+小二寸）" },
+          { value: "custom", label: "自定义像素" },
         ],
       },
+      { key: "customW", label: "自定义宽度（像素）", type: "number", default: 295, min: 80, max: 2000, step: 1, showIf: { key: "spec", equals: "custom" } },
+      { key: "customH", label: "自定义高度（像素）", type: "number", default: 413, min: 80, max: 2000, step: 1, showIf: { key: "spec", equals: "custom" } },
+      { key: "minKB", label: "最小大小（KB）", type: "number", default: 0, min: 0, max: 2000, step: 1 },
+      { key: "targetKB", label: "最大大小（KB）", type: "number", default: 0, min: 0, max: 2000, step: 1, help: "上下限填 0 表示不限。只调整电子照画质，保持像素；不对排版照限大小。" },
       {
         key: "bg",
         label: "背景色",
@@ -669,6 +736,7 @@ export const TOOLS: ToolDef[] = [
           { value: "white", label: "白底" },
           { value: "blue", label: "蓝底" },
           { value: "red", label: "红底" },
+          { value: "all", label: "三种底色都出（白/蓝/红）" },
         ],
       },
       {
@@ -691,7 +759,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪄",
     category: "image",
     tagline: "一键去背景，出透明底 PNG",
-    desc: "AI 自动识别主体并去除背景，批量输出透明底 PNG 或白底 JPG（电商白底图/素材制作）。预览免费，下载高清需解锁",
+    desc: "AI 去背景，可统一成 800/1000 电商主图画布，批量输出透明底 PNG 或白底 JPG。预览免费，下载高清需解锁",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -711,6 +779,20 @@ export const TOOLS: ToolDef[] = [
           { value: "white", label: "白底 JPG" },
         ],
       },
+      {
+        key: "canvas",
+        label: "统一画布",
+        type: "select",
+        default: "original",
+        options: [
+          { value: "original", label: "保持原构图" },
+          { value: "800", label: "电商主图 800×800" },
+          { value: "1000", label: "电商主图 1000×1000" },
+          { value: "custom", label: "自定义方形主图" },
+        ],
+      },
+      { key: "side", label: "画布边长（像素）", type: "number", default: 1200, min: 300, max: 2000, showIf: { key: "canvas", equals: "custom" } },
+      { key: "margin", label: "主图单侧留白（%）", type: "range", default: 5, min: 0, max: 30, step: 1, help: "选方形画布时，按主体长边等比缩放并居中。原构图不调整。" },
     ],
     enabled: true,
     phase: 2,
@@ -720,8 +802,8 @@ export const TOOLS: ToolDef[] = [
     name: "图片文字识别",
     emoji: "🔤",
     category: "other",
-    tagline: "印刷体文字提取 TXT",
-    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT",
+    tagline: "印刷体提取 TXT / Excel",
+    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT 与 Excel（按行/空隙切列，复杂表格请核对）",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -764,24 +846,133 @@ export const TOOLS: ToolDef[] = [
   },
   {
     id: "video-subtitle",
-    name: "视频转文字字幕",
+    name: "视频转字幕",
     emoji: "💬",
     category: "media",
-    tagline: "语音转写 + SRT 字幕",
-    desc: "语音识别生成字幕文件（三期上线）",
+    tagline: "语音转写，出 SRT，可烧录",
+    desc: "whisper 本地识别视频/音频中的语音，输出 SRT 字幕与全文 TXT；视频可选把字幕烧进画面。开头内容免费预览，解锁下载完整文件。单次素材建议 10 分钟以内",
     cost: 0,
-    accept: "video/*,audio/*",
+    previewFree: true,
+    unlockCost: 4,
+    accept: "video/*,audio/*,.mkv,.avi,.flv,.webm,.mov,.wmv,.ts,.m4v,.3gp",
     multiple: false,
     maxFiles: 1,
     maxSizeMB: 300,
-    params: [],
-    enabled: false,
-    phase: 3,
+    params: [
+      {
+        key: "lang",
+        label: "语言",
+        type: "select",
+        default: "auto",
+        options: [
+          { value: "auto", label: "自动检测" },
+          { value: "zh", label: "中文" },
+          { value: "en", label: "English" },
+        ],
+      },
+      {
+        key: "burn",
+        label: "烧录到视频",
+        type: "select",
+        default: "off",
+        options: [
+          { value: "off", label: "不烧录（只出 SRT / TXT）" },
+          { value: "on", label: "烧进画面（解锁后下载 MP4）" },
+        ],
+        help: "仅视频有效；音频会自动跳过烧录。烧录会重编码，耗时更长。",
+      },
+    ],
+    enabled: true,
+    phase: 2,
   },
 ];
 
 export function getTool(id: string): ToolDef | null {
   return TOOLS.find((t) => t.id === id) ?? null;
+}
+
+/** 首页推荐：优先展示能直接完成一件事的主力工具 */
+export const FEATURED_TOOL_IDS = [
+  "image-merge",
+  "pdf2word",
+  "video-subtitle",
+] as const;
+
+export const HOME_SCENES: { title: string; desc: string; toolId: string }[] = [
+  { title: "考试报名照片", desc: "换底色、固定像素与 KB 区间", toolId: "idphoto" },
+  { title: "报名照压到指定大小", desc: "压到 20KB、50KB 等限制", toolId: "image-shrink" },
+  { title: "视频太大发不出去", desc: "压缩成更小的 MP4", toolId: "video-compress" },
+  { title: "电商商品主图", desc: "批量白底、居中与统一留白", toolId: "image-matting" },
+  { title: "图片转文字", desc: "截图识别，导出 TXT / Excel", toolId: "ocr" },
+  { title: "PDF 上传超限", desc: "压到指定 MB，检查页数", toolId: "pdf-compress" },
+];
+
+const TOOL_KEYWORDS: Record<string, string[]> = {
+  "video-compress": ["微信发不了", "视频太大", "压缩", "变小", "发微信"],
+  "audio-extract": ["视频转mp3", "提取音频", "网课", "录音"],
+  "audio-cut": ["铃声", "截取音频", "剪辑"],
+  "video-convert": ["mov转mp4", "mkv", "avi", "格式转换"],
+  "video-cut": ["截取视频", "剪一段"],
+  "gif-maker": ["动图", "表情包"],
+  "audio-convert": ["flac", "wav转mp3", "音频转换"],
+  "pdf-merge": ["合并pdf", "发票", "扫描件"],
+  "pdf-split": ["拆分pdf", "提取页"],
+  img2pdf: ["图片转pdf", "交作业", "扫描件"],
+  "pdf-stamp": ["页码", "pdf水印"],
+  "pdf-compress": ["pdf压缩", "pdf太大", "上传限制"],
+  "image-compress": ["图片压缩", "照片太大"],
+  "image-watermark": ["加水印", "防盗图"],
+  "image-rename": ["批量改名", "重命名"],
+  "image-convert": ["苹果照片", "heic", "webp转jpg", "iphone"],
+  "image-shrink": ["报名照", "20kb", "50kb", "指定大小", "考试报名"],
+  "image-resize": ["改尺寸", "像素"],
+  "image-merge": ["拼图", "长图"],
+  "image-split": ["九宫格", "切图"],
+  pdf2word: ["pdf转word", "可编辑"],
+  idphoto: ["证件照", "报名照", "一寸", "二寸", "换底色", "简历照"],
+  "image-matting": ["抠图", "去背景", "白底图", "透明底", "商品白底"],
+  ocr: ["文字识别", "图片转文字", "截图识别", "转excel"],
+  office2pdf: ["word转pdf", "excel转pdf", "ppt转pdf"],
+  "video-subtitle": ["字幕", "语音转文字", "srt", "会议录音", "会议记录"],
+};
+
+export function toolSearchText(tool: ToolDef): string {
+  return [tool.id, tool.name, tool.tagline, tool.desc, ...(TOOL_KEYWORDS[tool.id] ?? [])]
+    .join(" ")
+    .toLowerCase();
+}
+
+export function unlockActionLabel(tool: Pick<ToolDef, "id" | "unlockCost">): string {
+  const cost = tool.unlockCost ?? 0;
+  const action =
+    tool.id === "idphoto"
+      ? "解锁无水印证件照"
+      : tool.id === "image-matting"
+        ? "解锁无水印抠图"
+        : tool.id === "ocr"
+          ? "导出完整文字及 Excel"
+          : tool.id === "video-subtitle"
+            ? "下载完整字幕和文字稿"
+            : "解锁高清文件";
+  return `${action}（${cost} 点）`;
+}
+
+export function nextToolsForFile(filename: string, currentId?: string): ToolDef[] {
+  const name = filename.toLowerCase();
+  const ids = /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(name)
+    ? ["image-shrink", "image-resize", "image-watermark", "image-rename", "image-compress", "image-convert", "image-matting", "ocr", "img2pdf", "idphoto"]
+    : /\.pdf$/.test(name)
+      ? ["pdf-compress", "pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
+      : /\.(mp4|mov|mkv|avi|webm|m4v)$/.test(name)
+        ? ["video-compress", "video-convert", "video-cut", "audio-extract", "gif-maker", "video-subtitle"]
+        : /\.(mp3|m4a|wav|flac|ogg|aac)$/.test(name)
+          ? ["audio-cut", "audio-convert", "video-subtitle"]
+          : [];
+  return ids
+    .filter((id) => id !== currentId)
+    .map((id) => getTool(id))
+    .filter((t): t is ToolDef => !!t?.enabled)
+    .slice(0, 8);
 }
 
 /** 这些工具需要真正解码图片，而 sharp 预编译包不支持 iPhone HEIC：提交前拦截并给出明确提示。
@@ -826,7 +1017,7 @@ export const POINTS_PACKAGES: PointsPackage[] = [
     points: 5,
     priceCents: 290,
     perPoint: "约 ¥0.6/点",
-    tagline: "首次尝鲜，应急处理 2~5 次刚好够用",
+    tagline: "可压缩视频 2 次，或解锁证件照 1 次，均余 1 点",
     recommended: false,
   },
   {
@@ -845,6 +1036,15 @@ export const POINTS_PACKAGES: PointsPackage[] = [
     priceCents: 1990,
     perPoint: "约 ¥0.33/点",
     tagline: "批量处理性价比之选，点数长期有效",
+    recommended: false,
+  },
+  {
+    id: "jumbo",
+    name: "尊享包",
+    points: 100,
+    priceCents: 2990,
+    perPoint: "约 ¥0.3/点",
+    tagline: "重度用户与批量处理，AI 工具解锁更从容",
     recommended: false,
   },
 ];

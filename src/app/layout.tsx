@@ -26,7 +26,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-9 sm:px-8 sm:py-12">
+        <main className="mx-auto w-full max-w-7xl flex-1 px-5 py-9 pb-24 sm:px-8 sm:py-12">
           {children}
         </main>
 
@@ -36,7 +36,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
               <span>文件 24 小时后自动销毁</span>
               <span>任务失败自动退回点数</span>
-              <span>注册即送免费点数</span>
+              <span>免费工具可不登录试用</span>
+              <Link href="/tasks" className="transition-colors hover:text-sky-600">
+                任务中心
+              </Link>
             </div>
             <div className="flex items-center gap-5">
               <Link

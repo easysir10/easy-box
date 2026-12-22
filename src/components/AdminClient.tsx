@@ -5,6 +5,10 @@ import Link from "next/link";
 import { formatPrice, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
 
 type Stats = {
+  trials: number;
+  guests: number;
+  last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
+  dependencies: Record<string, boolean>;
   users: number;
   pointsOutstanding: number;
   cards: number;
@@ -422,6 +426,7 @@ export default function AdminClient() {
             <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
               {stats.users}
             </p>
+            <p className="mt-2 text-xs text-slate-500">另有试用 {stats.trials} · 其他临时账号 {stats.guests}</p>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
             <p className="text-[13px] text-slate-400">用户剩余点数</p>
@@ -430,7 +435,7 @@ export default function AdminClient() {
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
-            <p className="text-[13px] text-slate-400">累计收入（{stats.ordersPaid} 笔已付）</p>
+            <p className="text-[13px] text-slate-500">站内已付订单（{stats.ordersPaid} 笔，不含闲鱼）</p>
             <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-emerald-600">
               {formatPrice(stats.revenueCents)}
             </p>
@@ -452,7 +457,7 @@ export default function AdminClient() {
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
-            <p className="text-[13px] text-slate-400">累计消耗点数</p>
+            <p className="text-[13px] text-slate-500">累计消耗点数（含解锁）</p>
             <p className="mt-2 text-[28px] font-bold leading-none tracking-[-0.025em] tabular-nums text-slate-900">
               {stats.pointsSpent}
             </p>
@@ -493,7 +498,7 @@ export default function AdminClient() {
             />
           </label>
           <label className="block">
-            <span className="mb-1.5 block text-[13px] text-slate-500">首次任务成功奖励（0 = 关闭）</span>
+            <span className="mb-1.5 block text-[13px] text-slate-500">首次扣点任务成功奖励（不含解锁，0 关闭）</span>
             <input
               type="number"
               value={taskBonusInput}
@@ -692,6 +697,32 @@ export default function AdminClient() {
         </section>
       </div>
 
+      {stats && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+          <h2 className="font-semibold text-slate-900">近 24 小时</h2>
+          <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+            {Object.entries({
+              提交用户: stats.last24h.users, 提交任务: stats.last24h.total,
+              其中成功: stats.last24h.done, 其中失败: stats.last24h.failed,
+              解锁次数: stats.last24h.unlocks, 退回点数: stats.last24h.refunded,
+            }).map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-sm text-slate-600">{label}</dt>
+                <dd className="mt-1 text-xl font-semibold tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <h3 className="mt-5 border-t border-slate-100 pt-4 text-sm font-medium">运行依赖检查（文件与程序）</h3>
+          <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
+            {Object.entries(stats.dependencies).map(([label, ok]) => (
+              <li key={label} className={ok ? "text-emerald-700" : "text-red-700"}>
+                {label} · {ok ? "已检测到" : "未就绪"}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Channel attribution */}
       {stats && stats.channels.length > 0 && (
         <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
@@ -704,7 +735,7 @@ export default function AdminClient() {
               <thead className="sticky top-0 bg-white text-left text-[12.5px] text-slate-400">
                 <tr>
                   <th className="py-2.5 pr-4 font-medium">渠道</th>
-                  <th className="py-2.5 pr-4 font-medium">注册用户</th>
+                  <th className="py-2.5 pr-4 font-medium">账号（不含试用）</th>
                   <th className="py-2.5 pr-4 font-medium">已兑换卡密</th>
                   <th className="py-2.5 pr-4 font-medium">已付订单</th>
                   <th className="py-2.5 font-medium">收入</th>

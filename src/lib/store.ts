@@ -3,6 +3,7 @@ import { execute, initSchema, query, queryOne, withTx, type Tx } from "./db";
 import { adminPassword, adminUsername, hashPassword, NO_PASSWORD_SENTINEL } from "./password";
 import { SMS_CODE_TTL_MINUTES } from "./sms";
 import { EMAIL_CODE_TTL_MINUTES } from "./email";
+import { listLockedFiles } from "./files";
 
 export type User = {
   id: number;
@@ -376,26 +377,16 @@ export async function creditPoints(
 }
 
 /** 扣减点数，余额不足返回 null */
-export async function spendPoints(
+async function spendPoints(
+  t: Tx,
   userId: number,
   cost: number,
-  reason: string,
-  ref?: string
+  reason: "spend" | "unlock",
+  ref: string
 ): Promise<number | null> {
-  return withTx(async (t) => {
-    const res = await t.execute(
-      "UPDATE users SET points = points - ?, updated_at = ? WHERE id = ? AND points >= ?",
-      [cost, Date.now(), userId, cost]
-    );
-    if (Number(res.affectedRows) !== 1) return null;
-    const after = await t.queryOne<{ points: number }>("SELECT points FROM users WHERE id = ?", [userId]);
-    const balance = Number(after?.points ?? 0);
-    await t.query(
-      "INSERT INTO point_ledger (user_id, delta, balance_after, reason, ref, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      [userId, -cost, balance, reason, ref ?? null, Date.now()]
-    );
-    return balance;
-  });
+  const user = await t.queryOne<{ points: number }>("SELECT points FROM users WHERE id = ? FOR UPDATE", [userId]);
+  if (!user || user.points < cost) return null;
+  return cost ? addPoints(userId, -cost, reason, ref, t) : Number(user.points);
 }
 
 export async function listLedger(userId: number, limit = 20): Promise<LedgerEntry[]> {
@@ -418,7 +409,7 @@ export async function queryLedgerBonus(userId: number, reason: string, ref: stri
 /** 同 IP 时间窗口内的注册数（注册赠送防薅羊毛：超过上限的注册不再送点） */
 export async function countRecentSignupsByIp(ip: string, windowMs: number): Promise<number> {
   const r = await queryOne<{ c: number }>(
-    "SELECT COUNT(*) AS c FROM users WHERE signup_ip = ? AND created_at > ?",
+    "SELECT COUNT(*) AS c FROM users WHERE role='user' AND LEFT(username,6) <> 'guest_' AND signup_ip = ? AND created_at > ?",
     [ip, Date.now() - windowMs]
   );
   return Number(r?.c ?? 0);
@@ -509,6 +500,33 @@ async function insertGuestUser(t: Tx, extra?: { channel?: string; signupIp?: str
   throw lastError ?? new Error("创建临时账号失败");
 }
 
+/** 未登录试用免费工具时创建 0 点临时账号，不送注册点数 */
+export async function createAnonGuest(extra?: { signupIp?: string }): Promise<User> {
+  return withTx((t) => insertGuestUser(t, { channel: "anon", signupIp: extra?.signupIp }));
+}
+
+// 旧版已兑换过卡密的试用账号可能仍标记为 anon，不能仅根据余额判定。
+const trialCondition = `role='user' AND LEFT(username,6)='guest_' AND channel='anon'
+  AND points=0 AND password_hash=? AND NOT EXISTS (SELECT 1 FROM point_ledger l WHERE l.user_id=users.id)`;
+
+export async function isTrial(user: User) {
+  return user.channel === "anon" && isGuestUsername(user.username) &&
+    !!(await queryOne(`SELECT id FROM users WHERE id=? AND ${trialCondition}`, [user.id, NO_PASSWORD_SENTINEL]));
+}
+
+/** 用户明确确认后只转移最近的免费任务，不合并账号、余额或付费记录。 */
+export async function transferTrialJobs(from: number, to: number) {
+  if (from === to) return;
+  await withTx(async (t) => {
+    const trial = await t.queryOne(`SELECT id FROM users WHERE id=? AND ${trialCondition} FOR UPDATE`,
+      [from, NO_PASSWORD_SENTINEL]);
+    if (!trial) return;
+    await t.query(`UPDATE jobs SET user_id=? WHERE user_id=? AND cost=0
+      AND COALESCE(finished_at,created_at)>=? AND NOT EXISTS
+      (SELECT 1 FROM job_unlocks u WHERE u.job_id=jobs.id)`, [to, from, Date.now() - 86400000]);
+  });
+}
+
 /**
  * 免注册兑换：为有效卡密自动创建临时账号（用户名 guest_ 开头，继承卡密投放渠道），
  * 整卡点数转入临时账号，卡密置为已使用。全部在同一事务内，卡密无效/已用过返回 null。
@@ -551,27 +569,51 @@ export async function redeemCard(
       cardRow.id,
     ]);
     const balance = await addPoints(userId, cardRow.points, "redeem", key, t);
+    await t.query(`UPDATE users SET channel=? WHERE id=? AND channel='anon' AND LEFT(username,6)='guest_'`,
+      [cardRow.channel || null, userId]);
     return { credited: cardRow.points, balance };
   });
 }
 
 // ---------------- 任务 ----------------
 
-export async function createJob(job: Omit<Job, "status" | "outputs" | "createdAt">): Promise<Job> {
-  const full: Job = { ...job, status: "queued", outputs: [], createdAt: Date.now() };
-  await query(
-    "INSERT INTO jobs (id, user_id, tool, params, status, cost, files, outputs, created_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, '[]', ?)",
-    [
-      full.id,
-      full.userId,
-      full.tool,
-      JSON.stringify(full.params),
-      full.cost,
-      JSON.stringify(full.files),
-      full.createdAt,
-    ]
-  );
-  return full;
+export async function createJob(job: Omit<Job, "status" | "outputs" | "createdAt">) {
+  return withTx(async (t) => {
+    const balance = await spendPoints(t, job.userId, job.cost, "spend", job.id);
+    if (balance === null) return null;
+    await t.query(
+      "INSERT INTO jobs (id, user_id, tool, params, status, cost, files, outputs, created_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, '[]', ?)",
+      [job.id, job.userId, job.tool, JSON.stringify(job.params), job.cost, JSON.stringify(job.files), Date.now()]
+    );
+    return balance;
+  });
+}
+
+// 只有取得未完结任务行锁的事务能退款；状态、余额和流水一起提交。
+export async function failJob(id: string, message: string) {
+  return withTx(async (t) => {
+    const row = await t.queryOne<JobRow>(
+      "SELECT * FROM jobs WHERE id = ? AND status IN ('queued','processing') FOR UPDATE", [id]
+    );
+    if (!row) return false;
+    await t.query("UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?", [
+      message.slice(0, 500), Date.now(), id,
+    ]);
+    if (row.cost > 0) await addPoints(row.user_id, row.cost, "refund", id, t);
+    return true;
+  });
+}
+
+export async function clearJobFiles(id: string, userId: number, remove: () => Promise<void>) {
+  return withTx(async (t) => {
+    const row = await t.queryOne<JobRow>(
+      "SELECT * FROM jobs WHERE id = ? AND user_id = ? AND status IN ('done','failed') FOR UPDATE", [id, userId]
+    );
+    if (!row) return false;
+    await remove();
+    await t.query("UPDATE jobs SET files = '[]', outputs = '[]' WHERE id = ?", [id]);
+    return true;
+  });
 }
 
 export async function getJob(id: string): Promise<Job | null> {
@@ -611,39 +653,35 @@ export async function listJobs(limit = 50): Promise<Job[]> {
   return rows.map(toJob);
 }
 
-export async function listJobsByUser(userId: number, limit = 20, tool?: string): Promise<Job[]> {
-  const rows = tool
-    ? await query<JobRow>(
-        "SELECT * FROM jobs WHERE user_id = ? AND tool = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        [userId, tool, limit]
-      )
-    : await query<JobRow>(
-        "SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-        [userId, limit]
-      );
+export async function listJobsByUser(userId: number, limit = 20, tool?: string, offset = 0, status?: string): Promise<Job[]> {
+  const args: unknown[] = [userId];
+  let where = "user_id = ?";
+  if (tool) { where += " AND tool = ?"; args.push(tool); }
+  if (status === "active") where += " AND status IN ('queued','processing')";
+  if (status === "done" || status === "failed") { where += " AND status = ?"; args.push(status); }
+  const rows = await query<JobRow>(
+    `SELECT * FROM jobs WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+    [...args, limit, offset]
+  );
   return rows.map(toJob);
 }
 
 // ---------------- 免费预览解锁 ----------------
 
-/** 解锁预览任务的高清输出：插入成功返回 true；已解锁（主键冲突）返回 false */
-export async function unlockJob(userId: number, jobId: string): Promise<boolean> {
-  try {
-    await execute("INSERT INTO job_unlocks (job_id, user_id, created_at) VALUES (?, ?, ?)", [
-      jobId,
-      userId,
-      Date.now(),
+export async function unlockJob(userId: number, jobId: string, cost: number) {
+  return withTx(async (t) => {
+    const row = await t.queryOne<JobRow>(
+      "SELECT * FROM jobs WHERE id = ? AND user_id = ? AND status = 'done' FOR UPDATE", [jobId, userId]
+    );
+    if (!row || !toJob(row).outputs.length || !listLockedFiles(jobId).length) return "expired";
+    const prior = await t.queryOne("SELECT job_id FROM job_unlocks WHERE job_id = ?", [jobId]);
+    const pointsLeft = await spendPoints(t, userId, prior ? 0 : cost, "unlock", jobId);
+    if (pointsLeft === null) return null;
+    if (!prior) await t.query("INSERT INTO job_unlocks (job_id, user_id, created_at) VALUES (?, ?, ?)", [
+      jobId, userId, Date.now(),
     ]);
-    return true;
-  } catch (e) {
-    if ((e as { code?: string }).code === "ER_DUP_ENTRY") return false;
-    throw e;
-  }
-}
-
-/** 解锁占位后扣点失败（余额不足）时回滚占位 */
-export async function removeJobUnlock(jobId: string): Promise<void> {
-  await execute("DELETE FROM job_unlocks WHERE job_id = ?", [jobId]);
+    return { unlocked: true, alreadyUnlocked: !!prior, pointsLeft };
+  });
 }
 
 export async function isJobUnlocked(jobId: string): Promise<boolean> {
@@ -664,7 +702,7 @@ export async function filterUnlockedJobIds(jobIds: string[]): Promise<Set<string
 /** 已结束且早于 before 时间戳的任务（清理文件用） */
 export async function listFinishedJobs(before: number, limit = 500): Promise<Job[]> {
   const rows = await query<JobRow>(
-    "SELECT * FROM jobs WHERE status IN ('done','failed') AND COALESCE(finished_at, created_at) < ? LIMIT ?",
+    "SELECT * FROM jobs WHERE status IN ('done','failed') AND (JSON_LENGTH(files) > 0 OR JSON_LENGTH(outputs) > 0) AND COALESCE(finished_at, created_at) < ? LIMIT ?",
     [before, limit]
   );
   return rows.map(toJob);
@@ -676,15 +714,8 @@ export async function recoverJobs(): Promise<number> {
   let n = 0;
   for (const r of rows) {
     const job = toJob(r);
-    const now = Date.now();
     const msg = job.cost > 0 ? "服务器重启导致任务中断，点数已自动退回" : "服务器重启导致任务中断";
-    await query("UPDATE jobs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?", [
-      msg,
-      now,
-      job.id,
-    ]);
-    if (job.cost > 0) await creditPoints(job.userId, job.cost, "refund", job.id);
-    n++;
+    if (await failJob(job.id, msg)) n++;
   }
   return n;
 }
@@ -861,6 +892,9 @@ export type ChannelStat = {
 };
 
 export type Stats = {
+  trials: number;
+  guests: number;
+  last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
   users: number;
   pointsOutstanding: number;
   cards: number;
@@ -883,7 +917,8 @@ export type Stats = {
 /** 渠道引流效果：按注册来源（闲鱼商品缩写等）聚合注册数 / 已兑换卡密数 / 已付订单与收入 */
 export async function channelStats(): Promise<ChannelStat[]> {
   const userRows = await query<{ channel: string; c: number }>(
-    "SELECT channel, COUNT(*) AS c FROM users WHERE channel IS NOT NULL AND channel != '' GROUP BY channel"
+    `SELECT channel, COUNT(*) AS c FROM users WHERE role='user' AND channel IS NOT NULL AND channel != ''
+      AND NOT (${trialCondition}) GROUP BY channel`, [NO_PASSWORD_SENTINEL]
   );
   const cardRows = await query<{ channel: string; c: number }>(
     "SELECT channel, COUNT(*) AS c FROM cards WHERE channel IS NOT NULL AND channel != '' AND status = 'used' GROUP BY channel"
@@ -911,8 +946,20 @@ export async function channelStats(): Promise<ChannelStat[]> {
 }
 
 export async function statsOverview(): Promise<Stats> {
-  const [userAgg] = await query<{ c: number; p: number }>(
-    "SELECT COUNT(*) AS c, COALESCE(SUM(points), 0) AS p FROM users"
+  const since = Date.now() - 86400000;
+  const [recent] = await query<Stats["last24h"]>(
+    `SELECT COUNT(DISTINCT user_id) users, COUNT(*) total, SUM(status='done') done, SUM(status='failed') failed,
+       (SELECT COUNT(*) FROM job_unlocks WHERE created_at >= ?) unlocks,
+       (SELECT SUM(delta) FROM point_ledger WHERE reason='refund' AND delta > 0 AND created_at >= ?) refunded
+     FROM jobs WHERE created_at >= ?`, [since, since, since]
+  );
+  const [unlockAgg] = await query<{ spent: number }>(
+    "SELECT COALESCE(-SUM(delta), 0) spent FROM point_ledger WHERE reason='unlock'"
+  );
+  const [userAgg] = await query<{ c: number; p: number; trials: number; guests: number }>(
+    `SELECT SUM(LEFT(username,6)<>'guest_') c, SUM(LEFT(username,6)='guest_') guests,
+      SUM(CASE WHEN ${trialCondition} THEN 1 ELSE 0 END) trials,
+      COALESCE(SUM(points),0) p FROM users WHERE role='user'`, [NO_PASSWORD_SENTINEL]
   );
   const [cardAgg] = await query<{ c: number; p: number; avail: number }>(
     "SELECT COUNT(*) AS c, COALESCE(SUM(points), 0) AS p, COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS avail FROM cards"
@@ -939,6 +986,8 @@ export async function statsOverview(): Promise<Stats> {
   for (const t of toolRows) byTool[t.tool] = { total: Number(t.total), done: Number(t.done), failed: Number(t.failed) };
   return {
     users: Number(userAgg?.c ?? 0),
+    trials: Number(userAgg?.trials ?? 0),
+    guests: Number(userAgg?.guests ?? 0) - Number(userAgg?.trials ?? 0),
     pointsOutstanding: Number(userAgg?.p ?? 0),
     cards: Number(cardAgg?.c ?? 0),
     cardPointsOutstanding: Number(cardAgg?.p ?? 0),
@@ -950,7 +999,11 @@ export async function statsOverview(): Promise<Stats> {
     jobsDone: Number(jobAgg?.done ?? 0),
     jobsFailed: Number(jobAgg?.failed ?? 0),
     jobsProcessing: Number(jobAgg?.processing ?? 0),
-    pointsSpent: Number(jobAgg?.spent ?? 0),
+    last24h: {
+      users: Number(recent?.users ?? 0), total: Number(recent?.total ?? 0), done: Number(recent?.done ?? 0),
+      failed: Number(recent?.failed ?? 0), unlocks: Number(recent?.unlocks ?? 0), refunded: Number(recent?.refunded ?? 0),
+    },
+    pointsSpent: Number(jobAgg?.spent ?? 0) + Number(unlockAgg?.spent ?? 0),
     feedbacksTotal: Number(fbAgg?.total ?? 0),
     feedbacksOpen: Number(fbAgg?.open ?? 0),
     byTool,
@@ -1161,7 +1214,7 @@ export async function getSignupBonusPoints(): Promise<number> {
 
 /** 首次任务成功奖励点数（0 = 关闭） */
 export async function getTaskBonusPoints(): Promise<number> {
-  return readIntSetting(await getSetting("task_bonus_points"), 3);
+  return readIntSetting(await getSetting("task_bonus_points"), 0);
 }
 
 /** 网站在线购买首充加送点数（0 = 关闭） */
@@ -1181,8 +1234,7 @@ export async function initStore(): Promise<void> {
   await ensureAdminUser();
   // 注册直送点数：默认 2（够尝鲜但用不完，配合首任务奖励形成复购节奏）
   await ensureIntSetting("signup_bonus_points", "SIGNUP_BONUS_POINTS", 2);
-  // 首次任务成功奖励：默认 3（注册送 2 + 首单送 3 = 5，把赠送变成参与度钩子）
-  await ensureIntSetting("task_bonus_points", "TASK_BONUS_POINTS", 3);
+  await ensureIntSetting("task_bonus_points", "TASK_BONUS_POINTS", 0);
   // 在线购买首充加送：默认 0（关闭）
   await ensureIntSetting("first_recharge_bonus_points", "FIRST_RECHARGE_BONUS_POINTS", 0);
   // 闲鱼搜索词：默认取 XIANYU_KEYWORD 环境变量，为空则站内不显示「回闲鱼复购」引导
