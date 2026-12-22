@@ -7,6 +7,7 @@ import { assertJobQuality } from "./quality";
 import { queueClassForTool, type QueueClass } from "./queuePolicy";
 import { getTool } from "./pricing";
 import { trackEvent } from "./analytics";
+import { refundFreeTaskQuota } from "./freeQuota";
 
 const MAX_CONCURRENT = Math.max(1, Math.trunc(Number(process.env.JOB_CONCURRENCY || 2)));
 const HEAVY_CONCURRENT = Math.min(
@@ -127,7 +128,7 @@ async function runClaimedJob(job: Job) {
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    await failJob(jobId, msg);
+    if (await failJob(jobId, msg)) refundFreeTaskQuota(job.userId, job.tool);
     await trackEvent({
       event: "job_failed",
       visitorId: job.visitorId,

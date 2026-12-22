@@ -61,7 +61,7 @@ try {
   });
   const userCookie = (login.headers.getSetCookie?.() || []).map((c) => c.split(";")[0]).join("; ");
   const meBefore = await (await request("/api/auth/me", {}, userCookie)).json();
-  assert(login.ok && !!userCookie && (meBefore.user?.points ?? 0) >= 2, "测试账号已就绪");
+  assert(login.ok && !!userCookie && !!meBefore.user?.id, "测试账号已就绪");
 
   const fd = new FormData();
   fd.set("tool", "video-compress");
@@ -101,8 +101,7 @@ try {
   }
   assert(final?.status === "done", `重启后任务续跑完成（${final?.status || "timeout"} ${final?.error || ""}）`);
   const meAfter = await (await request("/api/auth/me", {}, userCookie)).json();
-  const expected = meBefore.user.points - final.cost + (final.bonus ?? 0);
-  assert(meAfter.user.points === expected, "续跑不会重复扣费或误退款");
+  assert(final.cost === 0 && meAfter.user.points === meBefore.user.points, "免费任务续跑不会误扣费或错误退款");
   assert(final.outputs?.[0]?.size <= 5 * 1024 * 1024, "续跑输出不超过目标大小");
   const download = await request(`/api/files/${final.id}/${encodeURIComponent(final.outputs[0].name)}`, {}, userCookie);
   const buf = Buffer.from(await download.arrayBuffer());

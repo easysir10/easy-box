@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
 import PasswordInput from "./PasswordInput";
 
 type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean; isTrial?: boolean };
@@ -22,8 +21,6 @@ const EMAIL_SUFFIXES = [
 
 export default function UserStatus() {
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [signupBonus, setSignupBonus] = useState(2);
-  const [taskBonus, setTaskBonus] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -45,41 +42,13 @@ export default function UserStatus() {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [ledgerOpen, setLedgerOpen] = useState(false);
-  const [ledger, setLedger] = useState<{ delta: number; balanceAfter: number; reason: string; createdAt: number }[] | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-
-  const REASON_LABELS: Record<string, string> = {
-    signup: "注册赠送",
-    task_bonus: "首次任务奖励",
-    redeem: "卡密兑换",
-    spend: "工具消费",
-    unlock: "解锁结果",
-    refund: "失败退回",
-    purchase: "在线购买",
-    first_purchase_bonus: "首充加送",
-    compensation: "反馈补偿",
-  };
-
-  const openLedger = useCallback(async () => {
-    setLedgerOpen(true);
-    setLedger(null);
-    try {
-      const r = await fetch("/api/auth/ledger");
-      const d = (await r.json()) as { entries?: { delta: number; balanceAfter: number; reason: string; createdAt: number }[] };
-      setLedger(d.entries ?? []);
-    } catch {
-      setLedger([]);
-    }
-  }, []);
 
   const refresh = useCallback(async () => {
     try {
       const r = await fetch("/api/auth/me");
-      const d = (await r.json()) as { user: UserInfo | null; signupBonus?: number; taskBonus?: number };
+      const d = (await r.json()) as { user: UserInfo | null };
       setUser(d.user);
-      if (typeof d.signupBonus === "number") setSignupBonus(d.signupBonus);
-      if (typeof d.taskBonus === "number") setTaskBonus(d.taskBonus);
     } catch {
       // 忽略网络错误
     }
@@ -100,7 +69,6 @@ export default function UserStatus() {
         setPanelOpen(false);
         setMenuOpen(false);
         setSettingsOpen(false);
-        setLedgerOpen(false);
       }
     };
     document.addEventListener("mousedown", onDocClick);
@@ -294,14 +262,6 @@ export default function UserStatus() {
         >
           任务中心
         </Link>
-        <Link
-          href="/recharge"
-          className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
-        >
-          <span className="h-2 w-2 rounded-full bg-sky-500" />
-          <span className="text-[13px] text-sky-700">{ONLINE_PURCHASE_ENABLED ? "充值 / 卡密兑换" : "卡密兑换"}</span>
-          <span className="hidden rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white sm:inline">{user?.isTrial ? "试用中" : "免注册"}</span>
-        </Link>
         <button
           onClick={() => {
             setPanelOpen((v) => !v);
@@ -311,7 +271,7 @@ export default function UserStatus() {
         >
           登录 / 注册
         </button>
-        <span className="hidden text-[12.5px] text-slate-400 lg:inline">邮箱验证码登录送 {signupBonus} 点</span>
+        <span className="hidden text-[12.5px] text-slate-400 lg:inline">全站工具免费使用，登录可保存任务</span>
 
         {panelOpen && (
           <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
@@ -336,12 +296,7 @@ export default function UserStatus() {
             {mode === "code" ? (
               <>
                 <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-[12.5px] text-sky-700">
-                  未注册的邮箱验证通过后自动创建账号，立即送 <b className="tabular-nums">{signupBonus}</b> 点
-                  {taskBonus > 0 && (
-                    <>
-                      ，首次扣点任务成功再送 <b className="tabular-nums">{taskBonus}</b> 点（不含预览解锁）
-                    </>
-                  )}
+                  未注册的邮箱验证通过后自动创建账号，可用于跨设备查看任务记录；全站工具免费使用，每日设有公平使用额度。
                 </p>
                 <div className="block text-[13px]">
                   <span className="mb-1.5 block text-slate-500">邮箱地址</span>
@@ -497,22 +452,6 @@ export default function UserStatus() {
       >
         任务中心
       </Link>
-      {user.role !== "admin" && (
-        <Link
-          href="/recharge"
-          title="兑换卡密"
-          className="flex h-10 items-center gap-2 rounded-xl border border-sky-200/80 bg-sky-50 px-3.5 text-sky-900 transition hover:border-sky-400"
-        >
-          <span className="h-2 w-2 rounded-full bg-sky-500" />
-          <span className="text-[13px] text-sky-700">剩余</span>
-          <span className="text-[15px] font-bold tabular-nums text-sky-700">{user.points}</span>
-          <span className="text-[13px] text-sky-600/75">点</span>
-          <span className="ml-0.5 rounded-md bg-sky-500 px-1.5 py-0.5 text-[11.5px] font-medium text-white">
-            {ONLINE_PURCHASE_ENABLED ? "充值" : "兑换"}
-          </span>
-        </Link>
-      )}
-
       <button
         onClick={() => setMenuOpen((v) => !v)}
         className="flex h-10 items-center gap-1.5 rounded-xl px-3 text-[13.5px] font-medium text-slate-600 transition hover:bg-slate-100"
@@ -542,15 +481,6 @@ export default function UserStatus() {
 
       {menuOpen && (
         <div className="absolute right-0 top-full z-40 mt-2 w-52 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg">
-          <button
-            onClick={() => {
-              setMenuOpen(false);
-              void openLedger();
-            }}
-            className="block w-full rounded-xl px-3.5 py-2.5 text-left text-[13.5px] text-slate-700 transition hover:bg-slate-50"
-          >
-            点数明细
-          </button>
           <Link
             href="/tasks"
             onClick={() => setMenuOpen(false)}
@@ -599,7 +529,7 @@ export default function UserStatus() {
           </p>
           {user.isGuest && (
             <p className="mb-4 rounded-lg bg-sky-50 px-3 py-2 text-[12.5px] leading-[1.6] text-sky-700">
-              临时账号无需注册，本浏览器内直接可用；换设备或清除缓存后，重新输入兑换时的卡密即可找回点数。也可在下方设置密码长期保存账号。
+              临时账号无需注册，本浏览器内直接可用；也可在下方设置密码长期保存账号。
             </p>
           )}
           {user.hasPassword && (
@@ -654,43 +584,6 @@ export default function UserStatus() {
         </div>
       )}
 
-      {ledgerOpen && (
-        <div className="absolute right-0 top-full z-40 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-5 shadow-lg">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-[13px] font-medium text-slate-700">点数明细</p>
-            <button onClick={() => setLedgerOpen(false)} className="text-[12px] text-slate-400 hover:text-slate-600">
-              关闭
-            </button>
-          </div>
-          <p className="mb-3 text-[12px] leading-[1.5] text-slate-400">
-            最近 30 笔点数变动，当前余额 <b className="tabular-nums text-slate-600">{user.points}</b> 点
-          </p>
-          {ledger === null ? (
-            <p className="py-4 text-center text-[12.5px] text-slate-400">加载中…</p>
-          ) : ledger.length === 0 ? (
-            <p className="py-4 text-center text-[12.5px] text-slate-400">还没有点数变动记录</p>
-          ) : (
-            <ul className="max-h-72 space-y-2 overflow-auto pr-1">
-              {ledger.map((e, i) => (
-                <li key={i} className="flex items-center justify-between gap-2 rounded-xl bg-slate-50/80 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="text-[12.5px] text-slate-700">{REASON_LABELS[e.reason] ?? e.reason}</p>
-                    <p className="text-[11px] tabular-nums text-slate-400">
-                      {new Date(e.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                      {" · 余额 "}
-                      {e.balanceAfter}
-                    </p>
-                  </div>
-                  <span className={`shrink-0 text-[13px] font-semibold tabular-nums ${e.delta >= 0 ? "text-emerald-600" : "text-red-500"}`}>
-                    {e.delta >= 0 ? "+" : ""}
-                    {e.delta}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
   );
 }

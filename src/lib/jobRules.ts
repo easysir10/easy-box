@@ -32,9 +32,9 @@ export function checkRequest(tool: ToolDef, params: Options, sizes: number[]): s
   if (!sizes.length) return "";
   const mb = id === "pdf-compress" ? Number(params.targetMB ?? 10)
     : id === "video-compress" && params.mode === "target" ? Number(params.targetMB ?? 20) : 0;
-  if (mb && sizes.every(s => s <= mb * 1048576)) return `原文件已符合 ${mb} MB 上限，无需压缩，不扣点`;
+  if (mb && sizes.every(s => s <= mb * 1048576)) return `原文件已符合 ${mb} MB 上限，无需压缩，不占用账号额度`;
   if (id === "image-shrink" && sizes.every(s => s <= Number(params.targetKB ?? 50) * 1024)) {
-    return "所选图片均已符合大小上限，无需压缩，不扣点";
+    return "所选图片均已符合大小上限，无需压缩，不占用账号额度";
   }
   return "";
 }

@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import {
-  compensateFeedback,
   listFeedbacks,
   replyFeedback,
   type FeedbackStatus,
@@ -15,10 +14,7 @@ export async function GET() {
   return NextResponse.json({ feedbacks });
 }
 
-/**
- * 处理反馈：action = reply（改状态 + 可选回复）/ compensate（补偿点数）
- * 补偿为幂等操作，每条反馈只能补偿一次。
- */
+/** 处理反馈：action = reply（改状态 + 可选回复）。社区免费版不再发放点数补偿。 */
 export async function POST(req: Request) {
   if (!(await isAdmin())) return NextResponse.json({ error: "未登录" }, { status: 401 });
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -38,18 +34,6 @@ export async function POST(req: Request) {
     }
     await replyFeedback(id, reply, status);
     return NextResponse.json({ ok: true });
-  }
-
-  if (body.action === "compensate") {
-    const points = Math.round(Number(body.points));
-    if (!Number.isFinite(points) || points <= 0 || points > 10000) {
-      return NextResponse.json({ error: "补偿点数需在 1~10000 之间" }, { status: 400 });
-    }
-    const balance = await compensateFeedback(id, points);
-    if (balance === null) {
-      return NextResponse.json({ error: "该反馈不存在或已补偿过" }, { status: 400 });
-    }
-    return NextResponse.json({ ok: true, balance });
   }
 
   return NextResponse.json({ error: "未知操作" }, { status: 400 });

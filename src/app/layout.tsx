@@ -36,24 +36,36 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <footer className="mt-16 border-t border-slate-200/70 bg-white">
           <div className="mx-auto flex max-w-7xl flex-col gap-3 px-5 py-7 text-[13px] text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-1.5">
-              <span>文件 24 小时后自动销毁</span>
-              <span>任务失败自动退回点数</span>
-              <span>免费工具可不登录试用</span>
+              <span>任务结束约 24 小时后自动清理文件</span>
+              <span>全部工具免费 · 每日有额度</span>
+              <span>失败返还账号额度</span>
               <Link href="/tasks" className="transition-colors hover:text-sky-600">
                 任务中心
               </Link>
               <Link href="/solutions" className="transition-colors hover:text-sky-600">
                 使用场景
               </Link>
+              <Link href="/about" className="transition-colors hover:text-sky-600">
+                关于项目
+              </Link>
+              <Link href="/privacy" className="transition-colors hover:text-sky-600">
+                隐私政策
+              </Link>
+              <Link href="/terms" className="transition-colors hover:text-sky-600">
+                服务条款
+              </Link>
             </div>
-            <div className="flex items-center gap-5">
+            <div className="flex flex-wrap items-center gap-5">
               <Link
                 href="/feedback"
                 className="transition-colors hover:text-sky-600"
               >
                 反馈与建议
               </Link>
-              <span>© {new Date().getFullYear()} {SITE.name}</span>
+              <a href={SITE.sourceUrl} target="_blank" rel="noreferrer" className="transition-colors hover:text-sky-600">
+                源代码
+              </a>
+              <span>© {new Date().getFullYear()} {SITE.name} · {SITE.operator}</span>
             </div>
           </div>
         </footer>

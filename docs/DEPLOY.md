@@ -1,84 +1,71 @@
-# 部署指南
+# 自托管部署
 
-## 前置说明
+EasyBox 的免费额度、任务队列和清理巡检按单实例设计。本文提供最小自托管步骤，不构成备案、许可、隐私或支付合规意见；面向公众部署时，请根据所在地区要求完成必要手续并如实披露运营者和联系方式。
 
-- 国内服务器必须完成 **域名备案** 才能用 80/443 提供服务；不想备案可用香港/海外服务器，但内地访问速度略差。
-- 网站在线购买默认关闭（`src/lib/pricing.ts` 的 `ONLINE_PURCHASE_ENABLED=false`）：对外仅呈现「卡密兑换」，收银台页 `/pay/[orderNo]` 与模拟支付回调均不可达，利于个人备案审核；个体户/公司主体接好真实支付渠道后再改为 true 开启。
-- 需要一个 MySQL 5.7+ / 8.0 实例（宝塔可直接装，或用 Docker 起一个 `mysql:8`）；首次启动自动建表。
-- 部署后第一件事：**修改 ADMIN_USERNAME / ADMIN_PASSWORD 与 AUTH_SECRET**（管理员账号首次启动自动内置，改 .env 重启即同步；数据库连接走 `MYSQL_*` 环境变量）。
+## 环境变量
 
-## 方式一：Docker（推荐）
+从根目录 `.env.example` 复制 `.env`，至少设置：
 
-```bash
-docker build -t easy-box .
+- 强管理员密码 `ADMIN_PASSWORD`；
+- 随机会话密钥 `AUTH_SECRET`；
+- `MYSQL_*` 数据库连接；
+- 正式域名 `NEXT_PUBLIC_SITE_URL`；
+- 公开运营者、联系邮箱和源码地址；
+- 正式邮件渠道 `EMAIL_PROVIDER=smtp` 及 `EMAIL_SMTP_*`。
 
-docker run -d --name easy-box \
-  -p 3000:3000 \
-  -v /data/easy-box/.data:/app/.data \
-  -e ADMIN_USERNAME=admin \
-  -e ADMIN_PASSWORD=换成强密码 \
-  -e AUTH_SECRET=换成随机长字符串 \
-  -e MYSQL_HOST=172.17.0.1 \
-  -e MYSQL_USER=easybox \
-  -e MYSQL_PASSWORD=换成强密码 \
-  -e MYSQL_DATABASE=easy_box \
-  -e JOB_CONCURRENCY=2 \
-  -e HEAVY_JOB_CONCURRENCY=1 \
-  -e SIGNUP_BONUS_POINTS=5 \
-  -e PAY_PROVIDER=mock \
-  --restart unless-stopped \
-  easy-box
-```
+生产环境不会接受空管理员密码、`admin123`、过短密码或示例会话密钥。
 
-镜像内已包含 ffmpeg（ffmpeg-static）、中文字体（水印依赖）、LibreOffice（Office 转 PDF）、whisper.cpp（视频转字幕）。构建时会下载 AI 模型（u2net + OCR 语言包 + whisper ggml-small，合计约 650MB）；构建机无外网时可删掉 Dockerfile 里的 `download-models` 那一行，改为运行时挂载 `models/` 卷。磁盘请预留：LibreOffice 约 +500MB，模型约 +650MB。
-
-## 方式二：宝塔 / PM2 直跑
+## 本地构建运行
 
 ```bash
-npm install
+npm ci
+npm run download:models
 npm run build
-pm2 start npm --name easy-box -- start
+npm start
 ```
 
-- Node ≥ 20（推荐 22）。
-- Linux 需安装 ffmpeg：`apt install ffmpeg`（或继续用内置 ffmpeg-static，无需安装）。
-- 水印是中文时需要系统有中文字体：`apt install fonts-noto-cjk`。
-- Office 转 PDF 需安装 LibreOffice：`apt install libreoffice`（可用 `SOFFICE_PATH` 指定路径）。
-- 视频转字幕需编译 whisper.cpp（v1.7.6，产物 `whisper-cli`）并用 `WHISPER_PATH` 指向它；运行时还要 `libgomp1`。AI 模型：`npm run download:models`。
+运行环境需要 Node.js 22、MySQL 8。Office 转 PDF 需要 LibreOffice，PDF 压缩和转图片需要 Ghostscript；缺少可选依赖时只有相关工具不可用。
 
-## 反向代理 + HTTPS
+## Docker
 
-- 宝塔：新建站点 → 反向代理到 `127.0.0.1:3000` → 申请 SSL 证书。
-- Nginx 手动配置时注意 `client_max_body_size 600m;`（视频上传 300MB 上限，600m 留出 multipart 开销余量）。
-- 限流与防刷依赖真实客户端 IP：保持 nginx 默认的 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`（真实 IP 会追加在 XFF 末段），不要手动覆盖为客户端可伪造的值。
+```bash
+docker build -t easy-box:local .
+docker run -d --name easy-box \
+  -p 127.0.0.1:3000:3000 \
+  -v /data/easy-box/.data:/app/.data \
+  --env-file .env \
+  easy-box:local
+```
 
-## 性能与容量
+镜像会编译 whisper.cpp 并下载 U²-Net、Tesseract 和 Whisper 模型。请为模型、LibreOffice、任务临时文件、数据库和日志预留足够磁盘空间。
 
-| 项目 | 默认 | 调整 |
-|---|---|---|
-| 并发任务数 | `JOB_CONCURRENCY=2` | 2核2G 用 2；4核4G 可到 4 |
-| 重型任务并发 | `HEAVY_JOB_CONCURRENCY=1` | 视频/Office/Whisper/Ghostscript/AI/OCR 单独限流，2核2G 建议保持 1 |
-| 单文件上限 | 300MB（视频）/ 100MB（PDF）/ 20MB（图片） | `src/lib/pricing.ts` 里 `maxSizeMB` |
-| 批量文件数 | 20~200 个/次 | 同上 `maxFiles` |
-| 单次总大小 | 批量工具 150~300MB（防大批次打满内存） | 同上 `maxTotalMB` |
-| 结果保留 | 24 小时自动清理 | `src/lib/cleanup.ts` 的 RETAIN_MS |
+如果使用 `deploy/compose.yaml`，请先按 `deploy/env.example` 创建 `deploy/.env`，设置 `DOMAIN` 和所有密码，并把 `APP_IMAGE` 指向你构建的镜像，例如 `easy-box:local`。仓库中的 GHCR 镜像地址不保证长期可拉取，也不代表个人部署的维护承诺。
 
-注意：浏览器上传已改为 4MB 分片逐片落盘，合并时使用固定 1MB 缓冲，不再需要为整段视频预留 1 倍内存；旧式整包/脚本直传仍经 `formData()` 缓冲。未完成分片默认 24 小时过期，由清理任务删除。
+## 反向代理
 
-## 备份
+只让 Caddy、Nginx 或其他反向代理向公网开放，应用端口绑定本机回环。代理需要：
 
-需要备份的东西：
+- 启用 HTTPS；
+- 保留客户端真实 IP，并覆盖客户端自行伪造的转发头；
+- 根据文件上限设置请求体大小；
+- 设置合理的上传、代理读取和空闲超时；
+- 不把上传文件、下载地址、邮箱验证码或 Authorization 请求头写入访问日志。
 
-1. **MySQL 数据库** —— 用户、点数、卡密、订单全部在库里（**丢了=丢了所有用户资产与库存卡密**）。
-   mysqldump 示例：`0 4 * * * mysqldump -u easybox -p'密码' easy_box | gzip > /backup/easybox-$(date +\%F).sql.gz`
-2. `.data/outputs/` —— 未过期的处理结果（可选，会自动过期）。
-3. `.data/uploads/`、`.data/chunks/` —— 任务输入与未完成分片（可选，会自动清理）。
+EasyBox 默认读取 `X-Forwarded-For` 的末段作为客户端 IP，反向代理必须正确追加该值，否则免费额度可能不准确。
 
-## 常见问题
+## 文件与备份
 
-- **监控探活**：`GET /api/health` 返回 `{"ok":true}`（会顺带检查数据库连通性，数据库异常时返回 503），可配置到宝塔监控 / UptimeRobot 等工具。
-- **水印中文变方块**：系统缺中文字体，装 `fonts-noto-cjk`。
-- **大视频提交后无响应**：检查反代 `client_max_body_size` 和内存。
-- **启动报数据库连接失败**：检查 `MYSQL_*` 环境变量与数据库白名单；首次启动会自动建表，无需手动导入。
-- **点数没扣/没退**：所有变动都记在 `point_ledger` 表里，可按用户查流水排查。
-- **接入真实支付**：实现 `src/lib/payment.ts` 的 `PayProvider`，回调验签后调用 `markOrderPaid()`（幂等），再设 `PAY_PROVIDER` 切换；mock 收银台仅用于演示。
+- 任务文件位于 `.data/uploads` 和 `.data/outputs`，不要将这些目录纳入公开静态资源或提交到 Git。
+- 任务文件默认在结束后自动清理；备份系统如包含 `.data`，应缩短备份保留期或排除文件目录。
+- MySQL 保存账号、任务元数据、反馈和历史记录。备份应加密并限制访问。
+- 不要把数据库转储、真实 `.env` 或服务器日志放进源码仓库或公开 Issue。
+
+## 升级
+
+升级前备份数据库，并查看 `CHANGELOG.md`。拉取新版本或镜像后重新执行健康检查：
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/health
+```
+
+AGPL 第 13 条要求：如果你修改程序并通过网络向用户提供服务，应向这些用户显著提供对应源码的获取方式。本站页脚包含源码入口，部署者修改后应更新 `NEXT_PUBLIC_SOURCE_URL` 指向实际运行的对应源码。

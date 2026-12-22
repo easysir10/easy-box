@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { execute, initSchema, query, queryOne, withTx, type Tx } from "./db";
-import { adminPassword, adminUsername, hashPassword, NO_PASSWORD_SENTINEL } from "./password";
+import { adminPassword, adminUsername, assertSecureProductionConfig, hashPassword, NO_PASSWORD_SENTINEL } from "./password";
 import { SMS_CODE_TTL_MINUTES } from "./sms";
 import { EMAIL_CODE_TTL_MINUTES } from "./email";
 import { listLockedFiles } from "./files";
@@ -333,6 +333,7 @@ export async function createUser(
  * 账号不存在则创建；已存在则同步密码与状态，环境变量始终是管理员凭据的最终来源（忘记密码改 .env 重启即可找回）。
  */
 export async function ensureAdminUser(): Promise<void> {
+  assertSecureProductionConfig();
   const username = adminUsername();
   const existing = await findUserByUsername(username);
   const passwordHash = hashPassword(adminPassword());

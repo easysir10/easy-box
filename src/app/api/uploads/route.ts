@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { clientIp, currentUser, makeSessionToken, sessionCookieOptions, USER_COOKIE } from "@/lib/auth";
-import { getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
+import { FREE_SITE_MODE, getTool, HEIC_UNSUPPORTED_TOOLS } from "@/lib/pricing";
 import { rateLimit } from "@/lib/rateLimit";
 import { createAnonGuest } from "@/lib/store";
 import { missingDependencies } from "@/lib/readiness";
@@ -12,6 +12,7 @@ import {
   totalChunks,
 } from "@/lib/uploads";
 import { quoteTool } from "@/lib/quote";
+import { freeQuotaLimits } from "@/lib/freeQuota";
 
 export const dynamic = "force-dynamic";
 
@@ -64,17 +65,18 @@ export async function POST(req: Request) {
     );
   }
 
-  const { charge } = quoteTool(tool, { fileCount, totalBytes });
+  const { charge: listCharge } = quoteTool(tool, { fileCount, totalBytes });
+  const charge = FREE_SITE_MODE ? 0 : listCharge;
   let user = await currentUser();
   if (!user && charge > 0) {
-    return NextResponse.json({ error: "请先登录，或兑换卡密后使用，文件尚未上传" }, { status: 401 });
+    return NextResponse.json({ error: "请先登录后使用，文件尚未上传" }, { status: 401 });
   }
   const missing = missingDependencies(tool.id, tool.category);
   if (missing.length) {
     return NextResponse.json({ error: `${missing.join("、")} 未就绪，暂无法处理，文件尚未上传` }, { status: 503 });
   }
   if (!user) {
-    const created = rateLimit(`anonguest:${clientIp(req)}`, 8, FREE_JOB_WINDOW_MS);
+    const created = rateLimit(`anonguest:v2:${clientIp(req)}`, freeQuotaLimits().anonymousIp, FREE_JOB_WINDOW_MS);
     if (!created.ok) {
       return NextResponse.json({ error: "当前网络试用次数过多，请稍后再试或登录后继续" }, { status: 429 });
     }
@@ -86,7 +88,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "当前账号上传会话创建过多，请稍后再试" }, { status: 429 });
   }
   if (charge > 0 && user.points < charge) {
-    return NextResponse.json({ error: `点数不足（本工具每次扣 ${charge} 点），文件尚未上传` }, { status: 400 });
+    return NextResponse.json({ error: "当前账号额度不足，文件尚未上传" }, { status: 400 });
   }
 
   const session = await createUploadSession({

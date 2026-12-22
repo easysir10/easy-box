@@ -93,8 +93,8 @@ export default function FeedbackClient() {
         ok: true,
         text:
           type === "bug"
-            ? "反馈已提交，我们会尽快核实处理；确认是站点问题导致损失时会补偿点数"
-            : "建议已提交，感谢你的想法！被采纳后有惊喜补偿",
+            ? "反馈已提交，我们会尽快核实处理"
+            : "建议已提交，感谢你的想法！",
       });
       setContent("");
       load();
@@ -114,7 +114,7 @@ export default function FeedbackClient() {
       <div className="rounded-2xl border border-slate-200/80 bg-white px-7 py-14 text-center">
         <p className="text-[15px] font-medium text-slate-700">登录后即可提交反馈与建议</p>
         <p className="mt-1.5 text-[13.5px] text-slate-400">
-          登录后我们才能核实你的任务记录，并在确认问题后把补偿点数发到你的账户
+          登录后我们才能查看你的任务记录并核实问题
         </p>
         <button
           type="button"
@@ -153,8 +153,8 @@ export default function FeedbackClient() {
 
         <p className="mt-4 rounded-lg bg-sky-50 px-3.5 py-2.5 text-[12.5px] leading-[1.65] text-sky-700">
           {type === "bug"
-            ? "请描述遇到的问题（用了哪个工具、上传了什么文件、发生了什么），如有报错信息请一并附上。确认是站点问题导致任务失败或点数损失时，会按情况补偿点数。"
-            : "想要什么新工具？或者对网站的功能、体验有什么改进想法？尽管提，被采纳的建议会获得点数奖励。"}
+            ? "请描述遇到的问题（用了哪个工具、上传了什么文件、发生了什么），如有报错信息请一并附上。确认是站点问题后会尽快修复。"
+            : "想要什么新工具？或者对网站的功能、体验有什么改进想法？欢迎告诉我们。"}
         </p>
 
         {type === "bug" && (
@@ -230,7 +230,7 @@ export default function FeedbackClient() {
       <section className="rounded-2xl border border-slate-200/80 bg-white p-7">
         <h2 className="text-[17px] font-semibold text-slate-900">我的反馈</h2>
         <p className="mt-1 text-[13px] text-slate-400">
-          提交后可在下方查看处理进度与站长回复；补偿点数会直接发到账户，可在兑换页查看
+          提交后可在下方查看处理进度与站长回复
         </p>
         {feedbacks.length === 0 ? (
           <p className="py-10 text-center text-[13.5px] text-slate-400">还没有提交过反馈</p>
@@ -254,11 +254,6 @@ export default function FeedbackClient() {
                       </span>
                     )}
                     <span className={`rounded-md px-2.5 py-0.5 text-[12px] ${badge.cls}`}>{badge.label}</span>
-                    {f.compensationPoints > 0 && (
-                      <span className="rounded-md bg-emerald-50 px-2.5 py-0.5 text-[12px] font-medium text-emerald-700">
-                        已补偿 {f.compensationPoints} 点
-                      </span>
-                    )}
                     <span className="ml-auto text-[12.5px] tabular-nums text-slate-400">{fmtTime(f.createdAt)}</span>
                   </div>
                   <p className="mt-2 whitespace-pre-wrap text-[13.5px] leading-[1.7] text-slate-700">{f.content}</p>

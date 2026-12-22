@@ -25,6 +25,12 @@ export const TOOL_CATEGORIES: { id: "all" | ToolCategory; label: string }[] = [
 
 export type ToolAccess = "free" | "preview" | "paid";
 
+/**
+ * 社区免费版开关。开启后所有工具均可免费使用，提交和解锁不扣点数；
+ * 防滥用由服务端按账号/IP 的免费额度负责。保留点数目录仅用于内部成本计量。
+ */
+export const FREE_SITE_MODE = true;
+
 export type ToolDef = {
   id: string;
   name: string;
@@ -60,6 +66,7 @@ export type ToolDef = {
 };
 
 export function getToolAccess(tool: Pick<ToolDef, "cost" | "previewFree">): ToolAccess {
+  if (FREE_SITE_MODE) return "free";
   if (tool.previewFree) return "preview";
   if (tool.cost === 0) return "free";
   return "paid";
@@ -787,7 +794,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪪",
     category: "image",
     tagline: "AI 换底色 / 一寸二寸排版",
-    desc: "AI 换底色并按一寸/二寸或自定义像素出图，可限制 KB、生成六寸排版和规格检查。报名要求请自行核对。预览免费，下载高清需解锁",
+    desc: "AI 换底色并按一寸/二寸或自定义像素出图，可限制 KB、生成六寸排版和规格检查。报名要求请自行核对。先预览，再免费获取高清文件",
     cost: 0,
     previewFree: true,
     unlockCost: 4,
@@ -857,7 +864,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🪄",
     category: "image",
     tagline: "一键去背景，出透明底 PNG",
-    desc: "AI 去背景，可统一成 800/1000 电商主图画布，批量输出透明底 PNG 或白底 JPG。预览免费，下载高清需解锁",
+    desc: "AI 去背景，可统一成 800/1000 电商主图画布，批量输出透明底 PNG 或白底 JPG。先预览，再免费获取高清文件",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -901,7 +908,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "🔤",
     category: "other",
     tagline: "印刷体提取 TXT / Excel",
-    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；第一张免费预览，解锁下载全文 TXT 与 Excel（按行/空隙切列，复杂表格请核对）",
+    desc: "识别图片中的中文/英文印刷文字，按上传顺序合并；开头可免费预览，并可免费获取全文 TXT 与 Excel（按行/空隙切列，复杂表格请核对）",
     cost: 0,
     previewFree: true,
     unlockCost: 2,
@@ -931,7 +938,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "📑",
     category: "pdf",
     tagline: "Word/Excel/PPT 转 PDF",
-    desc: "doc/docx/xls/xlsx/ppt/pptx 转 PDF，最大程度保留排版；转换失败自动退点",
+    desc: "doc/docx/xls/xlsx/ppt/pptx 转 PDF，最大程度保留排版；转换失败返还账号额度",
     cost: 3,
     accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx",
     multiple: true,
@@ -948,7 +955,7 @@ export const TOOLS: ToolDef[] = [
     emoji: "💬",
     category: "media",
     tagline: "语音转写，出 SRT，可烧录",
-    desc: "whisper 本地识别视频/音频中的语音，输出 SRT 字幕与全文 TXT；视频可选把字幕烧进画面。开头内容免费预览，解锁下载完整文件。单次素材建议 10 分钟以内",
+    desc: "whisper 本地识别视频/音频中的语音，输出 SRT 字幕与全文 TXT；视频可选把字幕烧进画面。开头可预览，完整文件可免费获取。单次素材建议 10 分钟以内",
     cost: 0,
     previewFree: true,
     unlockCost: 4,
@@ -975,7 +982,7 @@ export const TOOLS: ToolDef[] = [
         default: "off",
         options: [
           { value: "off", label: "不烧录（只出 SRT / TXT）" },
-          { value: "on", label: "烧进画面（解锁后下载 MP4）" },
+          { value: "on", label: "烧进画面（获取完整结果后下载 MP4）" },
         ],
         help: "仅视频有效；音频会自动跳过烧录。烧录会重编码，耗时更长。",
       },
@@ -1046,15 +1053,15 @@ export function unlockActionLabel(tool: Pick<ToolDef, "id" | "unlockCost">): str
   const cost = tool.unlockCost ?? 0;
   const action =
     tool.id === "idphoto"
-      ? "解锁无水印证件照"
+      ? "获取无水印证件照"
       : tool.id === "image-matting"
-        ? "解锁无水印抠图"
+        ? "获取无水印抠图"
         : tool.id === "ocr"
           ? "导出完整文字及 Excel"
           : tool.id === "video-subtitle"
             ? "下载完整字幕和文字稿"
-            : "解锁高清文件";
-  return `${action}（${cost} 点）`;
+            : "获取高清文件";
+  return FREE_SITE_MODE ? `${action}（免费）` : `${action}（${cost} 点）`;
 }
 
 export function nextToolsForFile(filename: string, currentId?: string): ToolDef[] {

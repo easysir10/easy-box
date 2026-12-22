@@ -2,11 +2,13 @@
   "name": "easy-box",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs",
     "postinstall": "node scripts/copy-pdf-worker.mjs",
     "download:models": "node scripts/download-models.mjs"
   },

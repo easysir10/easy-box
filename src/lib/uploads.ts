@@ -218,7 +218,8 @@ export async function cleanupExpiredUploads(): Promise<number> {
   const now = Date.now();
   const rows = await query<UploadRow>(
     `SELECT * FROM upload_sessions
-     WHERE (status = 'open' AND expires_at <= ?) OR status IN ('used','expired','canceled')`
+     WHERE (status = 'open' AND expires_at <= ?) OR status IN ('used','expired','canceled')`,
+    [now]
   );
   let cleaned = 0;
   for (const row of rows) {
