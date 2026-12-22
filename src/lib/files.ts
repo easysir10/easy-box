@@ -5,6 +5,7 @@ import JSZip from "jszip";
 export const DATA_DIR = path.resolve(process.env.EASYBOX_DATA_DIR || ".data");
 export const UPLOAD_DIR = path.join(DATA_DIR, "uploads");
 export const OUTPUT_DIR = path.join(DATA_DIR, "outputs");
+export const CHUNK_DIR = path.join(DATA_DIR, "chunks");
 
 export function sanitizeName(name: string): string {
   const base = path
@@ -20,6 +21,10 @@ export function jobUploadDir(jobId: string): string {
 
 export function jobOutputDir(jobId: string): string {
   return path.join(OUTPUT_DIR, jobId);
+}
+
+export function uploadChunkDir(uploadId: string): string {
+  return path.join(CHUNK_DIR, uploadId);
 }
 
 export const LOCKED_SUBDIR = "_locked";

@@ -34,6 +34,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     status: job.status,
     error: job.error,
     cost: job.cost,
+    billing: job.billing,
     bonus,
     outputs: job.outputs,
     createdAt: job.createdAt,

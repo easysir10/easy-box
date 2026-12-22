@@ -3,11 +3,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { formatPrice, POINTS_PACKAGES, TOOLS } from "@/lib/pricing";
+import PasswordInput from "./PasswordInput";
 
 type Stats = {
   trials: number;
   guests: number;
   last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
+  queue: {
+    lightQueued: number;
+    heavyQueued: number;
+    processing: number;
+    lightConcurrency: number;
+    heavyConcurrency: number;
+  };
   dependencies: Record<string, boolean>;
   users: number;
   pointsOutstanding: number;
@@ -22,7 +30,56 @@ type Stats = {
   jobsFailed: number;
   jobsProcessing: number;
   pointsSpent: number;
-  byTool: { id: string; name: string; total: number; done: number; failed: number }[];
+  byTool: { id: string; name: string; total: number; done: number; failed: number; avgMs: number }[];
+  funnel: {
+    days: number;
+    since: number;
+    returningVisitors: number;
+    stages: {
+      key: string;
+      label: string;
+      visitors: number;
+      events: number;
+      fromPrev: number | null;
+      fromStart: number | null;
+    }[];
+    byTool: {
+      tool: string;
+      name: string;
+      toolViews: number;
+      fileSelected: number;
+      submitted: number;
+      completed: number;
+      unlocked: number;
+      failed: number;
+      avgMs: number;
+    }[];
+    daily: {
+      day: string;
+      visits: number;
+      toolViews: number;
+      submitted: number;
+      completed: number;
+      unlocked: number;
+    }[];
+    channels: {
+      channel: string;
+      visitors: number;
+      toolViews: number;
+      submitted: number;
+      completed: number;
+      unlocked: number;
+      redeemed: number;
+    }[];
+    business: {
+      paidOrders: number;
+      revenueCents: number;
+      cardsRedeemed: number;
+      cardPoints: number;
+      refunds: number;
+      refundedPoints: number;
+    };
+  };
   channels: { channel: string; users: number; cardsRedeemed: number; paidOrders: number; revenueCents: number }[];
   feedbacksTotal: number;
   feedbacksOpen: number;
@@ -123,6 +180,7 @@ export default function AdminClient() {
   const [copied, setCopied] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [rangeDays, setRangeDays] = useState(7);
   const [tab, setTab] = useState<"cards" | "jobs" | "users" | "orders" | "feedback">("cards");
   const [cardSearch, setCardSearch] = useState("");
   const [userSearch, setUserSearch] = useState("");
@@ -149,7 +207,7 @@ export default function AdminClient() {
     setRefreshing(true);
     try {
       const [rs, rk, rj, ru, ro, rset, rf] = await Promise.all([
-        fetch("/api/admin/stats"),
+        fetch(`/api/admin/stats?days=${rangeDays}`),
         fetch("/api/admin/keys"),
         fetch("/api/admin/jobs"),
         fetch("/api/admin/users"),
@@ -182,7 +240,7 @@ export default function AdminClient() {
     } finally {
       setRefreshing(false);
     }
-  }, []);
+  }, [rangeDays]);
 
   useEffect(() => {
     refreshMe().then((u) => {
@@ -365,14 +423,15 @@ export default function AdminClient() {
           placeholder="管理员用户名"
           className="mt-5 h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
         />
-        <input
-          type="password"
+        <PasswordInput
+          wrapperClassName="mt-3"
+          aria-label="管理员密码"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && login()}
           autoComplete="current-password"
           placeholder="密码"
-          className="mt-3 h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
+          className="h-10.5 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
         />
         <button
           onClick={login}
@@ -681,6 +740,7 @@ export default function AdminClient() {
                       <span className="text-slate-700">{item.name}</span>
                       <span className="tabular-nums text-slate-500">
                         <b className="text-slate-800">{item.total}</b> 次
+                        {item.avgMs > 0 && ` · 平均 ${(item.avgMs / 1000).toFixed(1)} 秒`}
                       </span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
@@ -712,6 +772,11 @@ export default function AdminClient() {
               </div>
             ))}
           </dl>
+          <p className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-[13px] text-slate-600">
+            队列：处理中 {stats.queue.processing} · 轻量排队 {stats.queue.lightQueued} · 重型排队{" "}
+            {stats.queue.heavyQueued}（并发上限 {stats.queue.lightConcurrency}，重型{" "}
+            {stats.queue.heavyConcurrency}）
+          </p>
           <h3 className="mt-5 border-t border-slate-100 pt-4 text-sm font-medium">运行依赖检查（文件与程序）</h3>
           <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-sm">
             {Object.entries(stats.dependencies).map(([label, ok]) => (
@@ -720,6 +785,205 @@ export default function AdminClient() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {/* Conversion funnel */}
+      {stats && (
+        <section className="rounded-2xl border border-slate-200/80 bg-white p-5 sm:p-7">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-[15.5px] font-semibold text-slate-900">转化漏斗</h2>
+              <p className="mt-1 text-[13px] text-slate-400">
+                按匿名访客 ID 去重，不记录文件名、文件内容或联系方式
+              </p>
+            </div>
+            <select
+              aria-label="统计周期"
+              value={rangeDays}
+              onChange={(e) => setRangeDays(Number(e.target.value))}
+              className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700"
+            >
+              <option value={7}>最近 7 天</option>
+              <option value={30}>最近 30 天</option>
+            </select>
+          </div>
+          {stats.funnel.stages[0]?.visitors === 0 ? (
+            <p className="mt-8 rounded-xl border border-dashed border-slate-200 py-9 text-center text-[13px] text-slate-400">
+              还没有漏斗数据。浏览器访问首页或工具页后会自动开始记录。
+            </p>
+          ) : (
+            <>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {stats.funnel.stages.map((stage, index) => {
+                  const start = stats.funnel.stages[0]?.visitors ?? 0;
+                  const width = start > 0
+                    ? Math.max(stage.visitors > 0 ? 4 : 0, Math.round((stage.visitors / start) * 100))
+                    : 0;
+                  return (
+                    <div key={stage.key} className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-slate-700">
+                          {index + 1}. {stage.label}
+                        </span>
+                        {stage.fromPrev !== null && (
+                          <span className="text-[12px] tabular-nums text-slate-400">
+                            上步 {stage.fromPrev}%
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-2 text-[24px] font-bold leading-none tabular-nums text-slate-900">
+                        {stage.visitors}
+                        <span className="ml-1.5 text-[12px] font-normal text-slate-500">位访客</span>
+                      </p>
+                      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200/80">
+                        <div className="h-full rounded-full bg-sky-500" style={{ width: `${width}%` }} />
+                      </div>
+                      <p className="mt-2 text-[11.5px] tabular-nums text-slate-400">
+                        {stage.events} 次事件 · 占访问 {stage.fromStart ?? 0}%
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-3 text-[12.5px] text-slate-500">
+                期内回访 {stats.funnel.returningVisitors} 人（不同日期至少访问 2 次）。
+                解锁与兑换可能发生在提交前后，阶段间不要求严格先后。
+              </p>
+            </>
+          )}
+
+          <div className="mt-6 grid gap-3 border-t border-slate-100 pt-5 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                label: "期内解锁事件",
+                value: stats.funnel.stages.find((x) => x.key === "unlocked")?.events ?? 0,
+                suffix: "次",
+              },
+              {
+                label: "期内卡密兑换",
+                value: stats.funnel.business.cardsRedeemed,
+                suffix: `张 · ${stats.funnel.business.cardPoints} 点`,
+              },
+              {
+                label: "期内退款",
+                value: stats.funnel.business.refunds,
+                suffix: `次 · ${stats.funnel.business.refundedPoints} 点`,
+              },
+              {
+                label: "站内已付收入",
+                value: formatPrice(stats.funnel.business.revenueCents),
+                suffix: `${stats.funnel.business.paidOrders} 笔`,
+              },
+            ].map((item) => (
+              <div key={item.label} className="rounded-xl border border-slate-200/80 bg-white p-4">
+                <p className="text-[12.5px] text-slate-500">{item.label}</p>
+                <p className="mt-1.5 text-[22px] font-bold leading-none tabular-nums text-slate-900">{item.value}</p>
+                <p className="mt-2 text-[11.5px] text-slate-400">{item.suffix}</p>
+              </div>
+            ))}
+          </div>
+
+          {stats.funnel.byTool.length > 0 && (
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <h3 className="text-sm font-medium text-slate-800">按工具转化（去重访客）</h3>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[820px] text-[13px]">
+                  <thead className="text-left text-[12px] text-slate-400">
+                    <tr>
+                      <th className="pb-2 pr-4 font-medium">工具</th>
+                      <th className="pb-2 pr-4 font-medium">打开工具</th>
+                      <th className="pb-2 pr-4 font-medium">选择文件</th>
+                      <th className="pb-2 pr-4 font-medium">提交任务</th>
+                      <th className="pb-2 pr-4 font-medium">处理完成</th>
+                      <th className="pb-2 pr-4 font-medium">解锁结果</th>
+                      <th className="pb-2 pr-4 font-medium">失败</th>
+                      <th className="pb-2 pr-4 font-medium">平均耗时</th>
+                      <th className="pb-2 font-medium">打开→提交</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {stats.funnel.byTool.slice(0, 12).map((row) => (
+                      <tr key={row.tool}>
+                        <td className="py-2.5 pr-4 font-medium text-slate-700">{row.name}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.toolViews}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.fileSelected}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.submitted}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.completed}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.unlocked}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.failed}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">
+                          {row.avgMs > 0 ? `${(row.avgMs / 1000).toFixed(1)} 秒` : "—"}
+                        </td>
+                        <td className="py-2.5 tabular-nums font-medium text-sky-700">
+                          {row.toolViews > 0 ? Math.round((row.submitted / row.toolViews) * 100) : 0}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {stats.funnel.daily.some((d) => d.visits > 0 || d.submitted > 0) && (
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <h3 className="text-sm font-medium text-slate-800">每日趋势（去重访客）</h3>
+              <div className="mt-3 max-h-72 space-y-2 overflow-auto pr-1">
+                {stats.funnel.daily.map((day) => {
+                  const max = Math.max(1, ...stats.funnel.daily.map((item) => item.visits));
+                  return (
+                    <div key={day.day} className="grid grid-cols-[44px_1fr_auto] items-center gap-3 text-[12.5px]">
+                      <span className="tabular-nums text-slate-400">{day.day}</span>
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-sky-400"
+                          style={{ width: `${Math.max(day.visits > 0 ? 3 : 0, Math.round((day.visits / max) * 100))}%` }}
+                        />
+                      </div>
+                      <span className="tabular-nums text-slate-500">
+                        访问 {day.visits} · 提交 {day.submitted} · 完成 {day.completed}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {stats.funnel.channels.length > 0 && (
+            <div className="mt-6 border-t border-slate-100 pt-5">
+              <h3 className="text-sm font-medium text-slate-800">渠道转化（去重访客）</h3>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full min-w-[680px] text-[13px]">
+                  <thead className="text-left text-[12px] text-slate-400">
+                    <tr>
+                      <th className="pb-2 pr-4 font-medium">渠道</th>
+                      <th className="pb-2 pr-4 font-medium">访问</th>
+                      <th className="pb-2 pr-4 font-medium">打开工具</th>
+                      <th className="pb-2 pr-4 font-medium">提交任务</th>
+                      <th className="pb-2 pr-4 font-medium">处理完成</th>
+                      <th className="pb-2 pr-4 font-medium">解锁结果</th>
+                      <th className="pb-2 font-medium">兑换卡密</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {stats.funnel.channels.map((row) => (
+                      <tr key={row.channel}>
+                        <td className="py-2.5 pr-4 font-medium text-slate-700">{row.channel}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.visitors}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.toolViews}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.submitted}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.completed}</td>
+                        <td className="py-2.5 pr-4 tabular-nums text-slate-600">{row.unlocked}</td>
+                        <td className="py-2.5 tabular-nums text-slate-600">{row.redeemed}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

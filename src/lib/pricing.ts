@@ -46,6 +46,17 @@ export type ToolDef = {
   previewFree?: boolean;
   /** 解锁高清输出的扣点数（previewFree = true 时生效） */
   unlockCost?: number;
+  /**
+   * 可选阶梯计费规则。当前所有工具保持固定价；后续可在不改报价引擎的情况下启用
+   * 按数量/大文件加价，并由前端和后端共用同一份报价。
+   */
+  billing?: {
+    includedFiles?: number;
+    fileStep?: number;
+    extraPerFileStep?: number;
+    largeFileThresholdMB?: number;
+    largeFileExtraPoints?: number;
+  };
 };
 
 export function getToolAccess(tool: Pick<ToolDef, "cost" | "previewFree">): ToolAccess {
@@ -359,6 +370,81 @@ export const TOOLS: ToolDef[] = [
     ],
     enabled: true,
     phase: 1,
+  },
+  {
+    id: "pdf-organize",
+    name: "PDF 页面整理",
+    emoji: "🗂️",
+    category: "pdf",
+    tagline: "排序 / 删除 / 旋转页面",
+    desc: "按页码顺序重排、只提取需要的页面或删除其他页，并可整体旋转 90/180/270 度。原文件不会被修改",
+    cost: 1,
+    accept: "application/pdf,.pdf",
+    multiple: false,
+    maxFiles: 1,
+    maxSizeMB: 100,
+    params: [
+      {
+        key: "pages",
+        label: "保留页面与顺序",
+        type: "text",
+        default: "",
+        placeholder: "留空 = 全部；例：3,1-2,5-4",
+        help: "用逗号分隔；未填写的页会被删除。5-4 表示倒序保留 5、4 页。",
+      },
+      {
+        key: "rotate",
+        label: "整体旋转",
+        type: "select",
+        default: "0",
+        options: [
+          { value: "0", label: "不旋转" },
+          { value: "90", label: "顺时针 90°" },
+          { value: "180", label: "旋转 180°" },
+          { value: "270", label: "逆时针 90°" },
+        ],
+      },
+    ],
+    enabled: true,
+    phase: 3,
+  },
+  {
+    id: "pdf-to-images",
+    name: "PDF 转图片",
+    emoji: "🖼️",
+    category: "pdf",
+    tagline: "每页输出 PNG / JPG",
+    desc: "将 PDF 逐页转成清晰图片，支持 PNG/JPG 与 96/150/200 DPI。单次最多 30 页，多页分别下载，方便手机查看和接续处理",
+    cost: 2,
+    accept: "application/pdf,.pdf",
+    multiple: false,
+    maxFiles: 1,
+    maxSizeMB: 100,
+    params: [
+      {
+        key: "format",
+        label: "图片格式",
+        type: "select",
+        default: "png",
+        options: [
+          { value: "png", label: "PNG（文字更清晰）" },
+          { value: "jpg", label: "JPG（体积更小）" },
+        ],
+      },
+      {
+        key: "dpi",
+        label: "清晰度",
+        type: "select",
+        default: "150",
+        options: [
+          { value: "96", label: "96 DPI（快速预览）" },
+          { value: "150", label: "150 DPI（推荐）" },
+          { value: "200", label: "200 DPI（更清晰，耗时更长）" },
+        ],
+      },
+    ],
+    enabled: true,
+    phase: 3,
   },
   {
     id: "image-compress",
@@ -749,6 +835,18 @@ export const TOOLS: ToolDef[] = [
           { value: "off", label: "不生成" },
         ],
       },
+      {
+        key: "personHeight",
+        label: "人物高度占比（%）",
+        type: "range",
+        default: 72,
+        min: 50,
+        max: 90,
+        step: 1,
+        help: "默认约 72%。人物偏小可调大；头顶留白不足可调小。",
+      },
+      { key: "offsetX", label: "水平位置", type: "range", default: 0, min: -30, max: 30, step: 1, help: "正值向右，负值向左；受原图边界限制。" },
+      { key: "offsetY", label: "垂直位置", type: "range", default: 0, min: -30, max: 30, step: 1, help: "正值向下，负值向上；用于微调头顶留白。" },
     ],
     enabled: true,
     phase: 2,
@@ -919,6 +1017,8 @@ const TOOL_KEYWORDS: Record<string, string[]> = {
   "pdf-split": ["拆分pdf", "提取页"],
   img2pdf: ["图片转pdf", "交作业", "扫描件"],
   "pdf-stamp": ["页码", "pdf水印"],
+  "pdf-organize": ["pdf排序", "pdf删除页", "pdf旋转", "页面整理", "提取页面"],
+  "pdf-to-images": ["pdf转图片", "pdf转jpg", "pdf转png", "pdf截图"],
   "pdf-compress": ["pdf压缩", "pdf太大", "上传限制"],
   "image-compress": ["图片压缩", "照片太大"],
   "image-watermark": ["加水印", "防盗图"],
@@ -962,7 +1062,7 @@ export function nextToolsForFile(filename: string, currentId?: string): ToolDef[
   const ids = /\.(png|jpe?g|webp|gif|bmp|avif)$/.test(name)
     ? ["image-shrink", "image-resize", "image-watermark", "image-rename", "image-compress", "image-convert", "image-matting", "ocr", "img2pdf", "idphoto"]
     : /\.pdf$/.test(name)
-      ? ["pdf-compress", "pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
+      ? ["pdf-organize", "pdf-to-images", "pdf-compress", "pdf-merge", "pdf-split", "pdf-stamp", "pdf2word"]
       : /\.(mp4|mov|mkv|avi|webm|m4v)$/.test(name)
         ? ["video-compress", "video-convert", "video-cut", "audio-extract", "gif-maker", "video-subtitle"]
         : /\.(mp3|m4a|wav|flac|ogg|aac)$/.test(name)

@@ -5,7 +5,7 @@ type Options = Record<string, string | number>;
 /** 客户端上传前和服务端扣费前使用同一套约束。 */
 export function checkRequest(tool: ToolDef, params: Options, sizes: number[]): string {
   const id = tool.id;
-  if (!["idphoto", "image-matting", "image-shrink", "video-compress", "pdf-compress"].includes(id)) return "";
+  if (!["idphoto", "image-matting", "image-shrink", "video-compress", "pdf-compress", "pdf-organize", "pdf-to-images"].includes(id)) return "";
   for (const p of tool.params) {
     if (p.showIf && String(params[p.showIf.key] ?? tool.params.find(x => x.key === p.showIf?.key)?.default) !== p.showIf.equals) continue;
     const raw = params[p.key] ?? p.default;
@@ -21,6 +21,12 @@ export function checkRequest(tool: ToolDef, params: Options, sizes: number[]): s
     if (params.spec === "custom" && params.layout !== "off" &&
         (Number(params.customW) > 1680 || Number(params.customH) > 1080)) {
       return "当前规格超出六寸排版区域，请关闭排版或减小照片尺寸";
+    }
+  }
+  if (id === "pdf-organize") {
+    const pages = String(params.pages ?? "").trim();
+    if (pages && !/^\d+(?:-\d+)?(?:[,，\s]+\d+(?:-\d+)?)*$/.test(pages)) {
+      return "页面顺序格式无效，示例：3,1-2,5-4";
     }
   }
   if (!sizes.length) return "";

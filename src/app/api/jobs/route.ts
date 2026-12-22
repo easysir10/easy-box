@@ -11,6 +11,14 @@ import { checkRequest, reusableFiles } from "@/lib/jobRules";
 import { nextToolsForFile } from "@/lib/pricing";
 import { enqueueJob } from "@/lib/queue";
 import { missingDependencies } from "@/lib/readiness";
+import { channelFromRequest, trackEvent, visitorIdFromRequest } from "@/lib/analytics";
+import {
+  assembleUploadSession,
+  cleanupUploadChunkDir,
+  getUploadSession,
+  type UploadSession,
+} from "@/lib/uploads";
+import { quoteTool } from "@/lib/quote";
 
 export const maxDuration = 300;
 
@@ -64,13 +72,16 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   let user = await currentUser();
+  const visitorId = visitorIdFromRequest(req);
+  const channel = channelFromRequest(req);
 
   const form = await req.formData();
   const toolId = String(form.get("tool") ?? "");
   const tool = getTool(toolId);
   if (!tool || !tool.enabled) return NextResponse.json({ error: "工具不存在" }, { status: 404 });
-  const charge = tool.previewFree ? 0 : tool.cost;
-  if (!user && charge > 0) return NextResponse.json({ error: "请先登录，或兑换卡密后使用" }, { status: 401 });
+  const baseCharge = tool.previewFree ? 0 : tool.cost;
+  if (!user && baseCharge > 0) return NextResponse.json({ error: "请先登录，或兑换卡密后使用" }, { status: 401 });
+  let charge = baseCharge;
 
   let params: Record<string, string | number> = {};
   try {
@@ -80,8 +91,48 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "参数格式错误" }, { status: 400 });
   }
 
-  const files: (File | { name: string; size: number; sourcePath: string })[] =
-    form.getAll("files").filter((f): f is File => f instanceof File);
+  const rawUploadIds = form.get("uploadIds");
+  let uploadIds: string[] = [];
+  if (typeof rawUploadIds === "string" && rawUploadIds.trim()) {
+    try {
+      const parsed = JSON.parse(rawUploadIds);
+      if (!Array.isArray(parsed) || parsed.some((id) => typeof id !== "string") || new Set(parsed).size !== parsed.length) {
+        throw new Error();
+      }
+      uploadIds = parsed as string[];
+    } catch {
+      return NextResponse.json({ error: "分片上传参数无效，请重新提交" }, { status: 400 });
+    }
+  }
+  const legacyFormFiles = form.getAll("files").filter((f): f is File => f instanceof File);
+  if (uploadIds.length > 0 && legacyFormFiles.length > 0) {
+    return NextResponse.json({ error: "不能同时使用整包上传和分片上传" }, { status: 400 });
+  }
+  const uploadSessions: UploadSession[] = [];
+  if (uploadIds.length > 0) {
+    if (!user) return NextResponse.json({ error: "上传已过期或登录状态变化，请重新选择文件" }, { status: 401 });
+    if (uploadIds.length > tool.maxFiles) {
+      return NextResponse.json({ error: `最多 ${tool.maxFiles} 个文件` }, { status: 400 });
+    }
+    for (const uploadId of uploadIds) {
+      const session = await getUploadSession(uploadId);
+      if (!session || session.userId !== user.id || session.tool !== tool.id ||
+          session.status !== "open" || session.expiresAt <= Date.now()) {
+        return NextResponse.json({ error: "有文件上传已过期或账号已变化，请重新选择文件再提交" }, { status: 409 });
+      }
+      uploadSessions.push(session);
+    }
+  }
+  const files: (File | { name: string; size: number; sourcePath: string } | {
+    name: string; size: number; uploadId: string;
+  })[] = [
+    ...legacyFormFiles,
+    ...uploadSessions.map((session) => ({
+      name: session.filename,
+      size: session.size,
+      uploadId: session.id,
+    })),
+  ];
   const from = form.get("fromJob");
   if (typeof from === "string" && from) {
     const job = user && await getJob(from);
@@ -134,6 +185,8 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
+  const quote = quoteTool(tool, { fileCount: files.length, totalBytes, params });
+  charge = quote.charge;
 
   const problem = checkRequest(tool, params, files.map(f => f.size));
   if (problem) return NextResponse.json({ error: problem }, { status: 400 });
@@ -195,15 +248,41 @@ export async function POST(req: Request) {
       const file = files[i]!;
       const target = path.join(dir, stored);
       if ("sourcePath" in file) await fs.promises.copyFile(file.sourcePath, target);
+      else if ("uploadId" in file) {
+        const session = uploadSessions.find((item) => item.id === file.uploadId);
+        if (!session) throw new Error("上传会话不存在");
+        await assembleUploadSession(session, target);
+      }
       else await fs.promises.writeFile(target, Buffer.from(await file.arrayBuffer()));
       saved.push({ name: stored, size: files[i]!.size });
     }
-    const balance = await createJob({ id, userId: user.id, tool: tool.id, params, cost: charge, files: saved });
+    const balance = await createJob({
+      id, userId: user.id, tool: tool.id, params, cost: charge, files: saved, visitorId: visitorId ?? undefined,
+      uploadSessionIds: uploadIds, billing: quote,
+    });
     if (balance === null) return insufficient();
     committed = true;
+    await Promise.all(uploadIds.map((uploadId) => cleanupUploadChunkDir(uploadId)));
     enqueueJob(id);
+    await trackEvent({
+      event: "task_submitted",
+      visitorId,
+      userId: user.id,
+      tool: tool.id,
+      path: `/tools/${tool.id}`,
+      channel,
+      meta: {
+        cost: charge,
+        previewFree: !!tool.previewFree,
+        uploadMode: uploadIds.length ? "chunked" : "form",
+        pricingAddons: quote.additions,
+      },
+    });
     return NextResponse.json({ jobId: id, pointsLeft: balance });
   } catch (e) {
+    if ((e as { code?: string }).code === "UPLOAD_SESSION_INVALID") {
+      return NextResponse.json({ error: "文件已提交过或上传会话已失效，请核对任务中心后重试" }, { status: 409 });
+    }
     console.error("submit job failed:", e);
     return NextResponse.json({ error: "提交异常，请核对最近任务后重试" }, { status: 500 });
   } finally {

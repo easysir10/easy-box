@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { clientIp, currentUser, makeSessionToken, publicUser, sessionCookieOptions, switchAccount, USER_COOKIE } from "@/lib/auth";
 import { findCardByKey, findUserById, isGuestUsername, isTrial, redeemCard, redeemCardForNewGuest } from "@/lib/store";
 import { rateLimit } from "@/lib/rateLimit";
+import { channelFromRequest, trackEvent, visitorIdFromRequest } from "@/lib/analytics";
 
 /** 卡密兑换限流：同 IP 每小时 30 次，防高频探测卡密/打挂数据库 */
 const CARD_REDEEM_MAX_PER_HOUR = 30;
@@ -14,6 +15,8 @@ const CARD_REDEEM_MAX_PER_HOUR = 30;
  * 凭卡密找回该账号（换设备 / 清除浏览器缓存后仍可用卡密回到自己的点数）。
  */
 export async function POST(req: Request) {
+  const visitorId = visitorIdFromRequest(req);
+  const channel = channelFromRequest(req);
   const ipLimit = rateLimit(`card:${clientIp(req)}`, CARD_REDEEM_MAX_PER_HOUR, 3600 * 1000);
   if (!ipLimit.ok) {
     return NextResponse.json({ error: "操作过于频繁，请稍后再试", retryAfter: ipLimit.retryAfter }, { status: 429 });
@@ -35,6 +38,13 @@ export async function POST(req: Request) {
   if (user && (!trial || req.headers.get("X-Transfer-Trial") !== "yes")) {
     const result = await redeemCard(key, user.id);
     if (!result) return NextResponse.json({ error: "卡密不存在、已使用或已被禁用" }, { status: 404 });
+    await trackEvent({
+      event: "card_redeemed",
+      visitorId,
+      userId: user.id,
+      channel,
+      meta: { credited: result.credited },
+    });
     return NextResponse.json({ credited: result.credited, guestCreated: !!trial, user: { ...publicUser(user), points: result.balance } });
   }
 
@@ -47,6 +57,13 @@ export async function POST(req: Request) {
     if (!result) return NextResponse.json({ error: "卡密不存在、已使用或已被禁用" }, { status: 404 });
     const store = await cookies();
     store.set(USER_COOKIE, makeSessionToken(result.user.id), sessionCookieOptions());
+    await trackEvent({
+      event: "card_redeemed",
+      visitorId,
+      userId: result.user.id,
+      channel: channel ?? card.channel,
+      meta: { credited: result.credited },
+    });
     return NextResponse.json({
       credited: result.credited,
       guestCreated: true,

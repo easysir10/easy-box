@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ONLINE_PURCHASE_ENABLED } from "@/lib/pricing";
+import PasswordInput from "./PasswordInput";
 
 type UserInfo = { id: number; username: string; points: number; role: "user" | "admin"; hasPassword?: boolean; isGuest?: boolean; isTrial?: boolean };
 
@@ -457,10 +458,10 @@ export default function UserStatus() {
                     className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
                   />
                 </label>
-                <label className="mt-3 block text-[13px]">
+                <div className="mt-3 block text-[13px]">
                   <span className="mb-1.5 block text-slate-500">密码</span>
-                  <input
-                    type="password"
+                  <PasswordInput
+                    aria-label="登录密码"
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
@@ -471,7 +472,7 @@ export default function UserStatus() {
                     placeholder="输入密码"
                     className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
                   />
-                </label>
+                </div>
                 <button
                   onClick={submitPasswordLogin}
                   disabled={busy || !username.trim() || !password}
@@ -602,22 +603,22 @@ export default function UserStatus() {
             </p>
           )}
           {user.hasPassword && (
-            <label className="block text-[13px]">
+            <div className="block text-[13px]">
               <span className="mb-1.5 block text-slate-500">旧密码</span>
-              <input
-                type="password"
+              <PasswordInput
+                aria-label="旧密码"
                 value={oldPwd}
                 onChange={(e) => setOldPwd(e.target.value)}
                 autoComplete="current-password"
                 placeholder="输入当前密码"
                 className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
               />
-            </label>
+            </div>
           )}
-          <label className={`block text-[13px] ${user.hasPassword ? "mt-3" : ""}`}>
+          <div className={`block text-[13px] ${user.hasPassword ? "mt-3" : ""}`}>
             <span className="mb-1.5 block text-slate-500">新密码</span>
-            <input
-              type="password"
+            <PasswordInput
+              aria-label="新密码"
               value={newPwd}
               onChange={(e) => {
                 setNewPwd(e.target.value);
@@ -627,11 +628,11 @@ export default function UserStatus() {
               placeholder="至少 6 位，设置后可用账号密码登录"
               className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
             />
-          </label>
-          <label className="mt-3 block text-[13px]">
+          </div>
+          <div className="mt-3 block text-[13px]">
             <span className="mb-1.5 block text-slate-500">确认新密码</span>
-            <input
-              type="password"
+            <PasswordInput
+              aria-label="确认新密码"
               value={confirmPwd}
               onChange={(e) => setConfirmPwd(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && savePassword()}
@@ -639,7 +640,7 @@ export default function UserStatus() {
               placeholder="再次输入新密码"
               className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-[14px] outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-500/15"
             />
-          </label>
+          </div>
           <button
             onClick={savePassword}
             disabled={pwdBusy || !newPwd || newPwd !== confirmPwd || (user.hasPassword && !oldPwd)}

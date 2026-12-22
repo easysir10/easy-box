@@ -1,4 +1,5 @@
 import mysql from "mysql2/promise";
+import { HEAVY_TOOL_IDS } from "./queuePolicy";
 
 export type QueryRow = Record<string, unknown>;
 
@@ -114,14 +115,20 @@ const SCHEMA = [
     tool VARCHAR(64) NOT NULL,
     params JSON NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'queued',
+    queue_class VARCHAR(16) NOT NULL DEFAULT 'light',
+    visitor_id VARCHAR(64) NULL,
     error VARCHAR(500),
     cost INT NOT NULL,
+    billing_snapshot JSON NULL,
     files JSON NULL,
     outputs JSON NULL,
     created_at BIGINT NOT NULL,
+    started_at BIGINT NULL,
     finished_at BIGINT NULL,
+    attempts INT NOT NULL DEFAULT 0,
     INDEX idx_jobs_user (user_id),
-    INDEX idx_jobs_status (status)
+    INDEX idx_jobs_status (status),
+    INDEX idx_jobs_queue (status, queue_class, created_at)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   `CREATE TABLE IF NOT EXISTS orders (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -199,6 +206,36 @@ const SCHEMA = [
     created_at BIGINT NOT NULL,
     INDEX idx_job_unlocks_user (user_id)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  // 分片上传会话：分片文件在 .data/chunks/<id>/，完成后在事务内标记 used，24 小时未完成自动过期
+  `CREATE TABLE IF NOT EXISTS upload_sessions (
+    id CHAR(36) PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    tool VARCHAR(64) NOT NULL,
+    filename VARCHAR(255) NOT NULL,
+    size BIGINT UNSIGNED NOT NULL,
+    chunk_size INT NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'open',
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    INDEX idx_upload_sessions_user (user_id, status),
+    INDEX idx_upload_sessions_expires (status, expires_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  // 匿名访客 ID + 必要业务事件，用于转化漏斗；不保存 IP、文件内容或联系方式
+  `CREATE TABLE IF NOT EXISTS analytics_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    visitor_id VARCHAR(64) NULL,
+    user_id BIGINT UNSIGNED NULL,
+    event VARCHAR(32) NOT NULL,
+    tool VARCHAR(64) NULL,
+    path VARCHAR(160) NULL,
+    channel VARCHAR(32) NULL,
+    meta JSON NULL,
+    created_at BIGINT NOT NULL,
+    INDEX idx_events_created (created_at),
+    INDEX idx_events_event_tool (event, tool, created_at),
+    INDEX idx_events_visitor (visitor_id, created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 ];
 
 let schemaReady: Promise<void> | null = null;
@@ -231,6 +268,11 @@ export function initSchema(): Promise<void> {
         { table: "users", column: "channel", ddl: "ALTER TABLE users ADD COLUMN channel VARCHAR(32) NULL AFTER status" },
         { table: "users", column: "signup_ip", ddl: "ALTER TABLE users ADD COLUMN signup_ip VARCHAR(64) NULL AFTER channel" },
         { table: "cards", column: "channel", ddl: "ALTER TABLE cards ADD COLUMN channel VARCHAR(32) NULL AFTER note" },
+        { table: "jobs", column: "queue_class", ddl: "ALTER TABLE jobs ADD COLUMN queue_class VARCHAR(16) NOT NULL DEFAULT 'light' AFTER status" },
+        { table: "jobs", column: "visitor_id", ddl: "ALTER TABLE jobs ADD COLUMN visitor_id VARCHAR(64) NULL AFTER queue_class" },
+        { table: "jobs", column: "started_at", ddl: "ALTER TABLE jobs ADD COLUMN started_at BIGINT NULL AFTER created_at" },
+        { table: "jobs", column: "attempts", ddl: "ALTER TABLE jobs ADD COLUMN attempts INT NOT NULL DEFAULT 0 AFTER finished_at" },
+        { table: "jobs", column: "billing_snapshot", ddl: "ALTER TABLE jobs ADD COLUMN billing_snapshot JSON NULL AFTER cost" },
       ]) {
         const col = await queryOne<{ c: number }>(
           `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.COLUMNS
@@ -241,6 +283,18 @@ export function initSchema(): Promise<void> {
           await query(m.ddl);
         }
       }
+      const queueIndex = await queryOne<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'jobs' AND INDEX_NAME = 'idx_jobs_queue'`
+      );
+      if (Number(queueIndex?.c ?? 0) === 0) {
+        await query("CREATE INDEX idx_jobs_queue ON jobs (status, queue_class, created_at)");
+      }
+      // 旧版本的排队任务没有 queue_class，启动时按工具的默认队列补齐。
+      await query(
+        `UPDATE jobs SET queue_class = 'heavy' WHERE queue_class = 'light' AND tool IN (${[...HEAVY_TOOL_IDS].map(() => "?").join(",")})`,
+        [...HEAVY_TOOL_IDS]
+      );
     })().catch((e) => {
       schemaReady = null;
       throw e;

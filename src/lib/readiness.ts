@@ -43,6 +43,6 @@ export function missingDependencies(id: string, category: string) {
   if (id === "office2pdf") required.push("LibreOffice");
   if (id === "image-matting" || id === "idphoto") required.push("抠图模型");
   if (id === "ocr") required.push("OCR 语言包");
-  if (id === "pdf-compress") required.push("Ghostscript");
+  if (id === "pdf-compress" || id === "pdf-to-images") required.push("Ghostscript");
   return [...new Set(required)].filter((key) => !checks[key]);
 }

@@ -4,6 +4,9 @@ import { adminPassword, adminUsername, hashPassword, NO_PASSWORD_SENTINEL } from
 import { SMS_CODE_TTL_MINUTES } from "./sms";
 import { EMAIL_CODE_TTL_MINUTES } from "./email";
 import { listLockedFiles } from "./files";
+import { queueClassForTool, type QueueClass } from "./queuePolicy";
+import { consumeUploadSessions } from "./uploads";
+import type { PriceQuote } from "./quote";
 
 export type User = {
   id: number;
@@ -38,12 +41,17 @@ export type Job = {
   tool: string;
   params: Record<string, string | number>;
   status: "queued" | "processing" | "done" | "failed";
+  queueClass: QueueClass;
+  visitorId?: string;
   error?: string;
   cost: number;
+  billing?: PriceQuote;
   files: JobFile[];
   outputs: JobFile[];
   createdAt: number;
+  startedAt?: number;
   finishedAt?: number;
+  attempts: number;
 };
 
 export type Order = {
@@ -121,12 +129,17 @@ type JobRow = {
   tool: string;
   params: unknown;
   status: string;
+  queue_class: string;
+  visitor_id: string | null;
   error: string | null;
   cost: number;
+  billing_snapshot: unknown;
   files: unknown;
   outputs: unknown;
   created_at: number;
+  started_at: number | null;
   finished_at: number | null;
+  attempts: number;
 };
 
 type OrderRow = {
@@ -216,12 +229,17 @@ function toJob(r: JobRow): Job {
     tool: r.tool,
     params: parseJson(r.params, {}),
     status: r.status as Job["status"],
+    queueClass: r.queue_class === "heavy" ? "heavy" : "light",
+    visitorId: r.visitor_id ?? undefined,
     error: r.error ?? undefined,
     cost: r.cost,
+    billing: parseJson<PriceQuote | undefined>(r.billing_snapshot, undefined),
     files: parseJson<JobFile[]>(r.files, []),
     outputs: parseJson<JobFile[]>(r.outputs, []),
     createdAt: r.created_at,
+    startedAt: r.started_at ?? undefined,
     finishedAt: r.finished_at ?? undefined,
+    attempts: Number(r.attempts ?? 0),
   };
 }
 
@@ -577,13 +595,31 @@ export async function redeemCard(
 
 // ---------------- 任务 ----------------
 
-export async function createJob(job: Omit<Job, "status" | "outputs" | "createdAt">) {
+export async function createJob(job: Pick<Job, "id" | "userId" | "tool" | "params" | "cost" | "files"> & {
+  visitorId?: string;
+  uploadSessionIds?: string[];
+  billing?: PriceQuote;
+}) {
   return withTx(async (t) => {
+    if (job.uploadSessionIds?.length) {
+      const claimed = await consumeUploadSessions(t, job.uploadSessionIds, job.userId);
+      if (!claimed) {
+        const error = new Error("上传会话已使用或过期，请重新选择文件");
+        Object.assign(error, { code: "UPLOAD_SESSION_INVALID" });
+        throw error;
+      }
+    }
     const balance = await spendPoints(t, job.userId, job.cost, "spend", job.id);
     if (balance === null) return null;
+    const queueClass = queueClassForTool(job.tool);
     await t.query(
-      "INSERT INTO jobs (id, user_id, tool, params, status, cost, files, outputs, created_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, '[]', ?)",
-      [job.id, job.userId, job.tool, JSON.stringify(job.params), job.cost, JSON.stringify(job.files), Date.now()]
+      `INSERT INTO jobs
+        (id, user_id, tool, params, status, queue_class, visitor_id, cost, billing_snapshot, files, outputs, created_at, attempts)
+       VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, '[]', ?, 0)`,
+      [
+        job.id, job.userId, job.tool, JSON.stringify(job.params), queueClass, job.visitorId ?? null,
+        job.cost, job.billing ? JSON.stringify(job.billing) : null, JSON.stringify(job.files), Date.now(),
+      ]
     );
     return balance;
   });
@@ -643,6 +679,10 @@ export async function updateJob(id: string, patch: Partial<Job>): Promise<void> 
   if (patch.finishedAt !== undefined) {
     sets.push("finished_at = ?");
     params.push(patch.finishedAt);
+  }
+  if (patch.startedAt !== undefined) {
+    sets.push("started_at = ?");
+    params.push(patch.startedAt);
   }
   if (sets.length === 0) return;
   await query(`UPDATE jobs SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
@@ -708,16 +748,55 @@ export async function listFinishedJobs(before: number, limit = 500): Promise<Job
   return rows.map(toJob);
 }
 
-/** 服务重启后，把中断的任务标记为失败并退点 */
-export async function recoverJobs(): Promise<number> {
+/**
+ * 服务重启后恢复队列：排队中的任务继续等待；处理中被中断的任务清理后重排。
+ * 同一任务累计 3 次中断才失败退点，避免坏文件无限重启占资源。
+ */
+export async function recoverJobs(maxAttempts = 3): Promise<{ requeued: number; failed: number }> {
   const rows = await query<JobRow>("SELECT * FROM jobs WHERE status IN ('queued', 'processing')");
-  let n = 0;
+  let requeued = 0;
+  let failed = 0;
   for (const r of rows) {
     const job = toJob(r);
-    const msg = job.cost > 0 ? "服务器重启导致任务中断，点数已自动退回" : "服务器重启导致任务中断";
-    if (await failJob(job.id, msg)) n++;
+    if (r.status === "processing" && job.attempts >= maxAttempts) {
+      const msg = job.cost > 0
+        ? "任务多次被服务器重启中断，点数已自动退回，请稍后重试"
+        : "任务多次被服务器重启中断，请稍后重试";
+      if (await failJob(job.id, msg)) failed++;
+      continue;
+    }
+    const res = await execute(
+      "UPDATE jobs SET status = 'queued', started_at = NULL, error = NULL WHERE id = ? AND status = ?",
+      [job.id, r.status]
+    );
+    if (Number(res.affectedRows) === 1) requeued++;
   }
-  return n;
+  return { requeued, failed };
+}
+
+/**
+ * MySQL 持久化领取任务：UPDATE 的 status 条件保证同一任务只会被一个 worker 领取。
+ * 单实例部署下由内存 worker 控制总并发与重型队列并发；多实例也不会重复执行同一任务。
+ */
+export async function claimNextJob(eligible: QueueClass[]): Promise<Job | null> {
+  if (!eligible.length) return null;
+  const rows = await query<JobRow>(
+    `SELECT * FROM jobs
+     WHERE status = 'queued' AND queue_class IN (${eligible.map(() => "?").join(",")})
+     ORDER BY created_at ASC, id ASC LIMIT 8`,
+    eligible
+  );
+  for (const row of rows) {
+    const res = await execute(
+      "UPDATE jobs SET status = 'processing', started_at = ?, error = NULL, attempts = attempts + 1 WHERE id = ? AND status = 'queued'",
+      [Date.now(), row.id]
+    );
+    if (Number(res.affectedRows) === 1) {
+      const claimed = await getJob(row.id);
+      if (claimed) return claimed;
+    }
+  }
+  return null;
 }
 
 // ---------------- 订单 ----------------
@@ -895,6 +974,13 @@ export type Stats = {
   trials: number;
   guests: number;
   last24h: { users: number; total: number; done: number; failed: number; unlocks: number; refunded: number };
+  queue: {
+    lightQueued: number;
+    heavyQueued: number;
+    processing: number;
+    lightConcurrency: number;
+    heavyConcurrency: number;
+  };
   users: number;
   pointsOutstanding: number;
   cards: number;
@@ -910,7 +996,7 @@ export type Stats = {
   pointsSpent: number;
   feedbacksTotal: number;
   feedbacksOpen: number;
-  byTool: Record<string, { total: number; done: number; failed: number }>;
+  byTool: Record<string, { total: number; done: number; failed: number; avgMs: number }>;
   channels: ChannelStat[];
 };
 
@@ -979,11 +1065,40 @@ export async function statsOverview(): Promise<Stats> {
   const [fbAgg] = await query<{ total: number; open: number }>(
     "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0) AS open FROM feedbacks"
   );
-  const toolRows = await query<{ tool: string; total: number; done: number; failed: number }>(
-    "SELECT tool, COUNT(*) AS total, COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done, COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed FROM jobs GROUP BY tool"
+  const [queueAgg] = await query<{ light_queued: number; heavy_queued: number; processing: number }>(
+    `SELECT
+       COALESCE(SUM(status = 'queued' AND queue_class = 'light'), 0) AS light_queued,
+       COALESCE(SUM(status = 'queued' AND queue_class = 'heavy'), 0) AS heavy_queued,
+       COALESCE(SUM(status = 'processing'), 0) AS processing
+     FROM jobs`
+  );
+  const toolRows = await query<{
+    tool: string;
+    total: number;
+    done: number;
+    failed: number;
+    avg_ms: number | null;
+  }>(
+    `SELECT tool, COUNT(*) AS total,
+       COALESCE(SUM(status = 'done'), 0) AS done,
+       COALESCE(SUM(status = 'failed'), 0) AS failed,
+       AVG(CASE WHEN finished_at IS NOT NULL AND started_at IS NOT NULL THEN finished_at - started_at END) AS avg_ms
+     FROM jobs GROUP BY tool`
   );
   const byTool: Stats["byTool"] = {};
-  for (const t of toolRows) byTool[t.tool] = { total: Number(t.total), done: Number(t.done), failed: Number(t.failed) };
+  for (const t of toolRows) {
+    byTool[t.tool] = {
+      total: Number(t.total),
+      done: Number(t.done),
+      failed: Number(t.failed),
+      avgMs: Math.round(Number(t.avg_ms ?? 0)),
+    };
+  }
+  const lightConcurrency = Math.max(1, Math.trunc(Number(process.env.JOB_CONCURRENCY || 2)));
+  const heavyConcurrency = Math.min(
+    lightConcurrency,
+    Math.max(1, Math.trunc(Number(process.env.HEAVY_JOB_CONCURRENCY || 1)))
+  );
   return {
     users: Number(userAgg?.c ?? 0),
     trials: Number(userAgg?.trials ?? 0),
@@ -1002,6 +1117,13 @@ export async function statsOverview(): Promise<Stats> {
     last24h: {
       users: Number(recent?.users ?? 0), total: Number(recent?.total ?? 0), done: Number(recent?.done ?? 0),
       failed: Number(recent?.failed ?? 0), unlocks: Number(recent?.unlocks ?? 0), refunded: Number(recent?.refunded ?? 0),
+    },
+    queue: {
+      lightQueued: Number(queueAgg?.light_queued ?? 0),
+      heavyQueued: Number(queueAgg?.heavy_queued ?? 0),
+      processing: Number(queueAgg?.processing ?? 0),
+      lightConcurrency,
+      heavyConcurrency,
     },
     pointsSpent: Number(jobAgg?.spent ?? 0) + Number(unlockAgg?.spent ?? 0),
     feedbacksTotal: Number(fbAgg?.total ?? 0),

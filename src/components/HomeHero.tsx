@@ -84,7 +84,7 @@ export default function HomeHero({
         {HOME_SCENES.map((scene) => (
           <Link
             key={scene.toolId}
-            href={`/tools/${scene.toolId}${scene.toolId === "image-matting" ? "?scene=product" : ""}`}
+            href={`/tools/${scene.toolId}${scene.toolId === "image-matting" ? "?bg=white&canvas=800&margin=5" : ""}`}
             className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-3 transition hover:border-sky-300 hover:bg-sky-50/60 sm:px-4"
           >
             <ToolIcon id={scene.toolId} className={`mb-2 h-5 w-5 ${getCategoryTheme(TOOLS.find(t => t.id === scene.toolId)!.category).iconText}`} />
@@ -93,6 +93,11 @@ export default function HomeHero({
           </Link>
         ))}
       </div>}
+      {!term && (
+        <Link href="/solutions" className="mt-3 inline-flex text-[13px] font-medium text-sky-700 hover:underline">
+          按具体需求查看使用场景 →
+        </Link>
+      )}
       {!term && [["我的收藏", saved], ["最近使用", recent.filter(id => !saved.includes(id))]].map(([label, ids]) =>
         Array.isArray(ids) && ids.length > 0 && <div key={String(label)} className="mt-3 flex flex-wrap items-center gap-3 text-sm">
           <span className="text-slate-500">{label}</span>

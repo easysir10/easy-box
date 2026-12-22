@@ -11,6 +11,10 @@ import CardRedeemBox from "@/components/CardRedeemBox";
 import { checkRequest, reusableFiles, type ResultFile } from "@/lib/jobRules";
 import ContinueResult from "./ContinueResult";
 import ToolTemplates, { rememberSuccess } from "./ToolTemplates";
+import { trackClientEvent } from "@/lib/analyticsClient";
+import { clearUploadResume, uploadFileInChunks } from "@/lib/chunkUploadClient";
+import MattingEditor from "./MattingEditor";
+import { quoteTool } from "@/lib/quote";
 
 /** 需要拖拽选段能力的工具：交互式编辑器替代手填秒数 */
 const RANGE_TOOLS: Record<string, { kind: "audio" | "video"; optional: boolean }> = {
@@ -84,11 +88,16 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     for (const p of tool.params) init[p.key] = String(p.default);
     return init;
   });
+  const [previewHints, setPreviewHints] = useState<Record<string, string>>({});
+  const handlePreviewHints = useCallback((next: Record<string, string>) => {
+    setPreviewHints(next);
+  }, []);
   const [files, setFiles] = useState<File[]>([]);
   const [source, setSource] = useState<{ id: string; files: ResultFile[]; retry?: boolean } | null>(null);
   const [notice, setNotice] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const upload = useRef<XMLHttpRequest | null>(null);
+  const chunkAbort = useRef<AbortController | null>(null);
   const [submittedBytes, setSubmittedBytes] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [job, setJob] = useState<JobState | null>(null);
@@ -190,6 +199,14 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const preset: Record<string, string> = {};
+    for (const p of tool.params) {
+      const raw = params.get(p.key);
+      if (raw === null) continue;
+      if (p.options && !p.options.some((o) => String(o.value) === raw)) continue;
+      preset[p.key] = raw;
+    }
+    if (Object.keys(preset).length > 0) setParams((prev) => ({ ...prev, ...preset }));
     try {
       const recent = JSON.parse(localStorage.getItem("tb:recent") || "[]") as string[];
       localStorage.setItem("tb:recent", JSON.stringify([tool.id, ...recent.filter(id => id !== tool.id)].slice(0, 6)));
@@ -254,6 +271,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   function pickFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
     const incoming = Array.from(list);
+    let accepted = 0;
     const maxBytes = tool.maxSizeMB * 1024 * 1024;
     const maxTotalMB = tool.maxTotalMB ?? tool.maxSizeMB;
     const reasons: string[] = [];
@@ -273,8 +291,10 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     }
 
     if (pool.length > 0) {
+      setPreviewHints({});
       if (!tool.multiple) {
         setFiles(pool.slice(0, 1));
+        accepted = Math.min(1, pool.length);
       } else {
         const maxTotalBytes = maxTotalMB * 1024 * 1024;
         const kept = [...files];
@@ -289,12 +309,20 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           }
         }
         setFiles(kept);
+        accepted = kept.length - files.length;
         if (dropped > 0) {
           reasons.push(`超出「最多 ${tool.maxFiles} 个 / 总大小 ≤ ${maxTotalMB}MB」限制，已忽略 ${dropped} 个`);
         }
       }
     }
 
+    if (accepted > 0) {
+      trackClientEvent("file_selected", {
+        path: `/tools/${tool.id}`,
+        tool: tool.id,
+        meta: { count: accepted },
+      });
+    }
     setErr(reasons.join("；"));
     if (fileInputRef.current) fileInputRef.current.value = "";
   }
@@ -326,6 +354,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   function resetAll() {
     setSource(null);
     setFiles([]);
+    setPreviewHints({});
     clearThumbs();
     setJob(null);
     setErr("");
@@ -358,6 +387,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     if (submitting || !inputs.length || issue) return;
     setSubmitting(true);
     setErr("");
+    setNotice("");
     try {
       if (effectiveCost > 0) {
         const me = await fetch("/api/auth/me", { cache: "no-store" });
@@ -373,22 +403,49 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
           throw new Error(`请填写「${p.label}」`);
         }
       }
+      const uploadIds: string[] = [];
+      const uploadTotal = files.reduce((sum, f) => sum + f.size, 0);
+      if (files.length > 0) {
+        chunkAbort.current = new AbortController();
+        let uploadedBefore = 0;
+        setProgress(0);
+        for (const file of files) {
+          const result = await uploadFileInChunks(file, {
+            tool: tool.id,
+            fileCount: files.length,
+            totalBytes: uploadTotal,
+            signal: chunkAbort.current.signal,
+            onProgress: (loaded) => {
+              const pct = uploadTotal > 0
+                ? Math.min(99, Math.floor(((uploadedBefore + loaded) * 100) / uploadTotal))
+                : 99;
+              setProgress(pct);
+            },
+          });
+          uploadIds.push(result.uploadId);
+          if (result.resumed) setNotice(`已从上次中断处继续上传：${file.name}`);
+          uploadedBefore += file.size;
+        }
+        setProgress(100);
+      }
       const fd = new FormData();
       fd.set("tool", tool.id);
-      fd.set("params", JSON.stringify(params));
+      fd.set("params", JSON.stringify({ ...params, ...previewHints }));
       if (source) {
         fd.set("fromJob", source.id);
         if (source.retry) fd.set("retry", "1");
         for (const f of source.files) fd.append("sourceName", f.name);
       }
-      for (const f of files) fd.append("files", f);
+      if (uploadIds.length > 0) fd.set("uploadIds", JSON.stringify(uploadIds));
       const id = await new Promise<string>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         upload.current = xhr;
         xhr.open("POST", "/api/jobs");
         xhr.responseType = "json";
         xhr.upload.onprogress = e => {
-          if (e.lengthComputable) setProgress(Math.floor(e.loaded * 100 / e.total));
+          if (uploadIds.length === 0 && e.lengthComputable) {
+            setProgress(Math.floor(e.loaded * 100 / e.total));
+          }
         };
         xhr.onload = () => xhr.status === 200 && xhr.response?.jobId ? resolve(xhr.response.jobId)
           : reject(new Error(xhr.response?.error || "提交失败，请查看任务中心"));
@@ -397,6 +454,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
         setProgress(0);
         xhr.send(fd);
       });
+      for (const file of files) clearUploadResume(tool.id, file);
       setSubmittedBytes(totalBytes);
       startPolling(id);
       void loadUser();
@@ -407,6 +465,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
     } finally {
       setProgress(null);
       upload.current = null;
+      chunkAbort.current = null;
     }
   }
 
@@ -467,12 +526,16 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
   const busy = job !== null && (job.status === "queued" || job.status === "processing");
   const inputs = [...(source?.files ?? []), ...files];
   const totalBytes = inputs.reduce((sum, f) => sum + f.size, 0);
-  const effectiveCost = tool.previewFree ? 0 : tool.cost;
+  const quote = quoteTool(tool, { fileCount: Math.max(1, inputs.length), totalBytes, params });
+  const effectiveCost = quote.charge;
   const issue = checkRequest(tool, params, inputs.map(f => f.size)) ||
     (inputs.length > tool.maxFiles || totalBytes > (tool.maxTotalMB ?? tool.maxSizeMB) * 1048576 ? "文件数量或体积超限" : "");
   const blocked = effectiveCost > 0 && (!user || user.points < effectiveCost);
   const resultImage = job?.outputs.find(o => /\.(png|jpe?g|webp)$/i.test(o.name));
   const insufficientPoints = user !== undefined && user !== null && user.points < effectiveCost;
+  const mattingPng = tool.id === "image-matting" && job?.unlocked
+    ? job.lockedOutputs?.find((o) => /\.png$/i.test(o.name))
+    : undefined;
   const hasParams = tool.params.length > 0;
   const isParamsModified = tool.params.some(
     (p) => (params[p.key] ?? "") !== String(p.default)
@@ -585,7 +648,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
         <div className="flex flex-col gap-3 rounded-xl border border-red-200/80 bg-red-50/70 px-5 py-3.5 text-[14px] text-red-700 sm:flex-row sm:items-center sm:justify-between">
           <span>
             当前剩余 <b className="tabular-nums">{user.points}</b> 点，本工具每次需消耗{" "}
-            <b className="tabular-nums">{tool.cost}</b> 点。
+            <b className="tabular-nums">{effectiveCost}</b> 点。
             {ONLINE_PURCHASE_ENABLED
               ? "可以在充值页在线购买，或兑换闲鱼购买的卡密。"
               : "请回闲鱼购买卡密，到兑换页输入卡密兑换点数。"}
@@ -740,7 +803,12 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
             </div>
             </div>
             {files[0] && PREVIEW_TOOLS.has(tool.id) && (
-              <ToolPreview toolId={tool.id} file={files[0]} params={params} />
+              <ToolPreview
+                toolId={tool.id}
+                file={files[0]}
+                params={params}
+                onHints={tool.id === "idphoto" ? handlePreviewHints : undefined}
+              />
             )}
           </div>
         )}
@@ -919,7 +987,17 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
               <div className="mt-4 flex items-center gap-3 text-sm">
                 <progress max={100} value={progress} className="min-w-0 flex-1 accent-sky-600" />
                 {progress === 100 ? "正在提交…" : `上传 ${progress}%`}
-                {progress < 100 && <button className="text-red-700" onClick={() => upload.current?.abort()}>取消上传</button>}
+                {progress < 100 && (
+                  <button
+                    className="text-red-700"
+                    onClick={() => {
+                      chunkAbort.current?.abort();
+                      upload.current?.abort();
+                    }}
+                  >
+                    取消上传
+                  </button>
+                )}
               </div>
             )}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-6">
@@ -941,7 +1019,7 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                         ? "免费生成预览"
                         : tool.cost === 0
                           ? "开始处理（免费）"
-                          : `开始处理（扣 ${tool.cost} 点）`}
+                          : `开始处理（扣 ${effectiveCost} 点）`}
                     </>
                   )}
                 </button>
@@ -949,6 +1027,9 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                   失败自动退点
                   {user && tool.cost > 0 && !tool.previewFree && taskBonus > 0 && (
                     <> · 首次扣点任务成功再送 <b className="text-emerald-600">{taskBonus}</b> 点</>
+                  )}
+                  {quote.additions.length > 0 && (
+                    <> · 报价 {quote.base} 点 + {quote.additions.map((item) => `${item.label} ${item.points} 点`).join(" + ")}</>
                   )}
                 </span>
               </div>
@@ -1179,6 +1260,19 @@ export default function ToolRunner({ tool }: { tool: ToolDef }) {
                             )}
                           </ul>
                         </div>
+                      )}
+
+                      {mattingPng && (
+                        <MattingEditor
+                          key={`${job.id}:${mattingPng.name}`}
+                          jobId={job.id}
+                          cutoutName={mattingPng.name}
+                        />
+                      )}
+                      {tool.id === "image-matting" && job.unlocked && !mattingPng && (
+                        <p className="rounded-xl bg-slate-50 p-3 text-[12.5px] text-slate-500">
+                          当前是白底 JPG；局部擦除/恢复仅支持透明底 PNG。需要手工修边时，请选择透明底重新生成，修复后再转换格式。
+                        </p>
                       )}
 
                       <ContinueResult key={job.id} job={job} tool={tool.id} />

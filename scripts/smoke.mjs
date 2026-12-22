@@ -43,6 +43,50 @@ async function submitAndWait(tool, files, params = {}, cookie = userCookie) {
   const job = await pollJob(d.jobId, cookie);
   return { pointsLeft: d.pointsLeft, job };
 }
+async function submitChunkedAndWait(tool, files, params = {}, cookie = userCookie) {
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+  const uploadIds = [];
+  for (const file of files) {
+    const initRes = await api("/api/uploads", {
+      method: "POST",
+      body: JSON.stringify({ tool, filename: file.name, size: file.size, fileCount: files.length, totalBytes }),
+    }, cookie);
+    const init = await initRes.json();
+    if (!initRes.ok || !init.id) throw new Error(`start upload ${tool} failed: ${JSON.stringify(init)}`);
+    const count = Math.ceil(file.size / init.chunkSize);
+    for (let index = 0; index < count; index++) {
+      const start = index * init.chunkSize;
+      const end = Math.min(file.size, start + init.chunkSize);
+      const part = await file.slice(start, end).arrayBuffer();
+      const put = await api(`/api/uploads/${init.id}/chunks/${index}`, {
+        method: "PUT",
+        headers: { "content-type": "application/octet-stream" },
+        body: part,
+      }, cookie);
+      const putData = await put.json();
+      if (!put.ok) throw new Error(`chunk ${index} failed: ${JSON.stringify(putData)}`);
+      if (index === 0 && count > 1) {
+        const resume = await api(`/api/uploads/${init.id}`, {}, cookie);
+        const state = await resume.json();
+        check(
+          "chunk resume state visible",
+          resume.ok && state.receivedChunks?.length === 1 && state.receivedChunks[0] === 0,
+          JSON.stringify(state.receivedChunks)
+        );
+      }
+    }
+    uploadIds.push(init.id);
+  }
+  const fd = new FormData();
+  fd.set("tool", tool);
+  fd.set("params", JSON.stringify(params));
+  fd.set("uploadIds", JSON.stringify(uploadIds));
+  const r = await api("/api/jobs", { method: "POST", body: fd }, cookie);
+  const d = await r.json();
+  if (!r.ok) throw new Error(`submit chunked ${tool} failed: ${JSON.stringify(d)}`);
+  const job = await pollJob(d.jobId, cookie);
+  return { pointsLeft: d.pointsLeft, job, uploadIds };
+}
 async function userPoints(cookie = userCookie) {
   const me = await (await api("/api/auth/me", {}, cookie)).json();
   return me.user?.points ?? null;
@@ -66,6 +110,28 @@ process.once("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
     body: JSON.stringify({ username: "admin", password: "wrong" }),
   });
   check("admin wrong password rejected", rw.status === 401, `status=${rw.status}`);
+  const solution = await api("/solutions/photo-20kb");
+  const solutionHtml = await solution.text();
+  check("scenario landing page renders", solution.ok && solutionHtml.includes("20KB") && solutionHtml.includes("保持宽高"));
+  const sitemap = await api("/sitemap.xml");
+  const sitemapText = await sitemap.text();
+  check(
+    "scenario pages included in sitemap",
+    sitemap.ok && sitemapText.includes("/solutions/photo-20kb") && sitemapText.includes("/solutions/video-10mb")
+  );
+  const visitor = `smoke_visitor_${Date.now()}`;
+  const evHeaders = { cookie: `eb_vid=${visitor}`, "content-type": "application/json" };
+  const ev1 = await api("/api/events", {
+    method: "POST",
+    headers: evHeaders,
+    body: JSON.stringify({ event: "page_view", path: "/tools/pdf-organize" }),
+  });
+  const ev2 = await api("/api/events", {
+    method: "POST",
+    headers: evHeaders,
+    body: JSON.stringify({ event: "file_selected", tool: "pdf-organize", meta: { count: 1 } }),
+  });
+  check("analytics events accepted", ev1.ok && ev2.ok);
 }
 // ---------- 2. 生成卡密（带投放渠道，用于渠道归因统计）----------
 let key = "";
@@ -405,12 +471,30 @@ let p0Spent = 0;
       if (!mk(["-f","lavfi","-i","testsrc2=d=7:s=720x1280:r=25","-f","lavfi","-i","sine=duration=7",
         "-c:v","libx264","-preset","ultrafast","-crf","5","-c:a","aac",video])) throw new Error("video fixture");
       check("portrait source larger than target", fs.statSync(video).size > 5 * 1048576, `${fs.statSync(video).size}B`);
-      const { job } = await submitAndWait("video-compress", [new File([fs.readFileSync(video)], "clip.mp4")], { mode: "target", targetMB: 5 });
+      const chunked = await submitChunkedAndWait(
+        "video-compress",
+        [new File([fs.readFileSync(video)], "clip.mp4")],
+        { mode: "target", targetMB: 5 }
+      );
+      const { job } = chunked;
       check("video target compress done", job.status === "done", job.error || "");
       if (job.status === "done") {
         const b = await dl(job);
         check("video target compress <=5MB", isMp4(b) && b.length <= 5 * 1024 * 1024, `${b.length}B`);
       }
+      const usedSession = await api(`/api/uploads/${chunked.uploadIds[0]}`, {}, userCookie);
+      check("completed upload session closed", usedSession.status === 410, `status=${usedSession.status}`);
+      const beforeDup = await userPoints();
+      const dupFd = new FormData();
+      dupFd.set("tool", "video-compress");
+      dupFd.set("params", JSON.stringify({ mode: "target", targetMB: 5 }));
+      dupFd.set("uploadIds", JSON.stringify(chunked.uploadIds));
+      const dup = await api("/api/jobs", { method: "POST", body: dupFd }, userCookie);
+      check(
+        "uploaded session cannot be submitted twice",
+        dup.status === 409 && (await userPoints()) === beforeDup,
+        `status=${dup.status}`
+      );
       p0Spent += 2;
     }
     {
@@ -484,7 +568,8 @@ let unlockSpent = 0;
       check("reject invalid photo constraints", bad.status === 400 && (await userPoints()) === before);
     }
     const { job: id } = await submitAndWait("idphoto", [photo], { spec: "custom", customW: 300, customH: 400,
-      minKB: 1, targetKB: 50, layout: "off", bg: "blue" });
+      minKB: 1, targetKB: 50, layout: "off", bg: "blue", personHeight: 62, offsetX: 6, offsetY: -4,
+      faceX: 0.2, faceY: 0.15, faceW: 0.25, faceH: 0.25 });
     check("custom ID photo done", id.status === "done", id.error);
     if (id.status === "done") {
       const report = await api(`/api/files/${id.id}/${encodeURIComponent("规格检查.txt")}`, {}, userCookie);
@@ -501,6 +586,8 @@ let unlockSpent = 0;
       const locked = (mJob.lockedOutputs ?? []).map((o) => o.name);
       check("matting locked outputs", locked.length === 1, JSON.stringify(locked));
       if (locked.length === 1) {
+        const rSourceDenied = await api(`/api/jobs/${mJob.id}/source`, {}, userCookie);
+        check("matting source denied before unlock", rSourceDenied.status === 403, `status=${rSourceDenied.status}`);
         const rDenied = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}`, {}, userCookie);
         check("locked download denied", rDenied.status === 403, `status=${rDenied.status}`);
         const [ru, parallel] = await Promise.all([0, 1].map(() =>
@@ -522,6 +609,13 @@ let unlockSpent = 0;
         check("double unlock idempotent", ru2.ok && du2.alreadyUnlocked === true && afterDup === before - unlockSpent, JSON.stringify(du2));
         const view = await api(`/api/files/${mJob.id}/${encodeURIComponent(locked[0])}?view=1`, {}, userCookie);
         check("inline PNG for mobile", view.headers.get("content-type") === "image/png" && view.headers.get("content-disposition")?.startsWith("inline"));
+        const source = await api(`/api/jobs/${mJob.id}/source`, {}, userCookie);
+        const sourceBuf = Buffer.from(await source.arrayBuffer());
+        check(
+          "matting editor source available after unlock",
+          source.ok && source.headers.get("content-type")?.startsWith("image/") && sourceBuf.length > 100,
+          `status=${source.status} type=${source.headers.get("content-type")}`
+        );
         await api(`/api/jobs/${mJob.id}`, { method: "DELETE" }, userCookie);
         check("deleted result cannot unlock", (await api(`/api/jobs/${mJob.id}/unlock`, { method: "POST" }, userCookie)).status === 410);
       }
@@ -584,6 +678,33 @@ let batch2Spent = 0;
   }
 }
 {
+  const { PDFDocument: Doc } = await import("pdf-lib");
+  const d = await Doc.create();
+  d.addPage([100, 200]).drawText("Page one");
+  d.addPage([300, 400]).drawText("Page two");
+  d.addPage([500, 600]).drawText("Page three");
+  const { job } = await submitAndWait(
+    "pdf-organize",
+    [new File([await d.save()], "pages.pdf")],
+    { pages: "3,1", rotate: "90" }
+  );
+  check("pdf-organize done", job.status === "done", job.error || "");
+  check("pricing snapshot stored on job", job.billing?.charge === 1 && job.billing?.base === 1, JSON.stringify(job.billing));
+  if (job.status === "done") {
+    batch2Spent += 1;
+    const r = await api(`/api/files/${job.id}/${encodeURIComponent(job.outputs[0].name)}`, {}, userCookie);
+    const out = await Doc.load(Buffer.from(await r.arrayBuffer()));
+    const p0 = out.getPage(0);
+    const p1 = out.getPage(1);
+    check(
+      "pdf-organize reorder, delete and rotate",
+      r.ok && out.getPageCount() === 2 && p0.getWidth() === 500 && p1.getWidth() === 100 &&
+        p0.getRotation().angle === 90 && p1.getRotation().angle === 90,
+      `pages=${out.getPageCount()} order=${p0.getWidth()},${p1.getWidth()} rot=${p0.getRotation().angle}`
+    );
+  }
+}
+{
   const gsOk = dependencies.Ghostscript;
   if (!gsOk) {
     console.log("SKIP  PDF 压缩（本机未安装 Ghostscript，Docker 镜像已内置）");
@@ -607,6 +728,27 @@ let batch2Spent = 0;
       const doc = await pdfjs.getDocument({data: new Uint8Array(b), isEvalSupported: false}).promise;
       check("compressed PDF text", (await (await doc.getPage(2)).getTextContent()).items.some(i => i.str?.includes("EasyBox")));
       await doc.destroy();
+    }
+    const show = await PDFDocument.create();
+    show.addPage([300, 400]).drawText("EasyBox page one", { x: 30, y: 320 });
+    show.addPage([240, 360]).drawText("EasyBox page two", { x: 30, y: 280 });
+    const { job: imageJob } = await submitAndWait(
+      "pdf-to-images",
+      [new File([await show.save()], "show.pdf")],
+      { format: "png", dpi: "96" }
+    );
+    check("pdf-to-images done", imageJob.status === "done", imageJob.error || "");
+    if (imageJob.status === "done") {
+      batch2Spent += 2;
+      const names = imageJob.outputs.map((o) => o.name);
+      const imgRes = await api(`/api/files/${imageJob.id}/${encodeURIComponent(names[0])}`, {}, userCookie);
+      const meta = await (await import("sharp")).default(Buffer.from(await imgRes.arrayBuffer())).metadata();
+      check(
+        "pdf-to-images one image per page",
+        names.length === 2 && names[0] === "第001页.png" && names[1] === "第002页.png" &&
+          imgRes.ok && (meta.width ?? 0) > 0 && (meta.height ?? 0) > 0,
+        JSON.stringify(names)
+      );
     }
   }
 }
@@ -737,6 +879,26 @@ const purchaseEnabled = process.env.SMOKE_ONLINE_PURCHASE === "1";
   const s = await rs.json();
   check("24h stats include failed task and refund", s.last24h?.failed >= 1 && s.last24h?.refunded >= 1);
   check("dependency status", typeof s.dependencies?.FFmpeg === "boolean");
+  check(
+    "persistent queue stats exposed",
+    s.queue?.lightConcurrency >= 1 && s.queue?.heavyConcurrency >= 1 && typeof s.queue?.heavyQueued === "number"
+  );
+  const visitStage = s.funnel?.stages?.find((x) => x.key === "visit");
+  const selectStage = s.funnel?.stages?.find((x) => x.key === "file_selected");
+  const organizeFunnel = s.funnel?.byTool?.find((x) => x.tool === "pdf-organize");
+  check(
+    "conversion funnel recorded",
+    s.funnel?.days === 7 && (visitStage?.visitors ?? 0) >= 1 && (selectStage?.visitors ?? 0) >= 1 &&
+      (organizeFunnel?.submitted ?? 0) >= 1,
+    `visit=${visitStage?.visitors} selected=${selectStage?.visitors} organizeSubmit=${organizeFunnel?.submitted}`
+  );
+  check(
+    "extended funnel: daily, channels, refunds and tool timing",
+    s.funnel?.daily?.length === 7 && Array.isArray(s.funnel?.channels) &&
+      typeof s.funnel?.business?.refunds === "number" && typeof organizeFunnel?.avgMs === "number" &&
+      typeof organizeFunnel?.failed === "number",
+    `days=${s.funnel?.daily?.length} refunds=${s.funnel?.business?.refunds}`
+  );
   const byRef = (s.channels ?? []).find((c) => c.channel === "smoke-ref");
   const byCard = (s.channels ?? []).find((c) => c.channel === "smoke-channel");
   check(

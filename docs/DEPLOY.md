@@ -23,6 +23,7 @@ docker run -d --name easy-box \
   -e MYSQL_PASSWORD=换成强密码 \
   -e MYSQL_DATABASE=easy_box \
   -e JOB_CONCURRENCY=2 \
+  -e HEAVY_JOB_CONCURRENCY=1 \
   -e SIGNUP_BONUS_POINTS=5 \
   -e PAY_PROVIDER=mock \
   --restart unless-stopped \
@@ -56,12 +57,13 @@ pm2 start npm --name easy-box -- start
 | 项目 | 默认 | 调整 |
 |---|---|---|
 | 并发任务数 | `JOB_CONCURRENCY=2` | 2核2G 用 2；4核4G 可到 4 |
+| 重型任务并发 | `HEAVY_JOB_CONCURRENCY=1` | 视频/Office/Whisper/Ghostscript/AI/OCR 单独限流，2核2G 建议保持 1 |
 | 单文件上限 | 300MB（视频）/ 100MB（PDF）/ 20MB（图片） | `src/lib/pricing.ts` 里 `maxSizeMB` |
 | 批量文件数 | 20~200 个/次 | 同上 `maxFiles` |
 | 单次总大小 | 批量工具 150~300MB（防大批次打满内存） | 同上 `maxTotalMB` |
 | 结果保留 | 24 小时自动清理 | `src/lib/cleanup.ts` 的 RETAIN_MS |
 
-注意：上传目前经内存缓冲（`formData()`），视频约需 1 倍文件大小的空闲内存；2G 内存机器视频上限已默认 300MB（4G 以上机器可在 `pricing.ts` 调回 500MB）。
+注意：浏览器上传已改为 4MB 分片逐片落盘，合并时使用固定 1MB 缓冲，不再需要为整段视频预留 1 倍内存；旧式整包/脚本直传仍经 `formData()` 缓冲。未完成分片默认 24 小时过期，由清理任务删除。
 
 ## 备份
 
@@ -70,6 +72,7 @@ pm2 start npm --name easy-box -- start
 1. **MySQL 数据库** —— 用户、点数、卡密、订单全部在库里（**丢了=丢了所有用户资产与库存卡密**）。
    mysqldump 示例：`0 4 * * * mysqldump -u easybox -p'密码' easy_box | gzip > /backup/easybox-$(date +\%F).sql.gz`
 2. `.data/outputs/` —— 未过期的处理结果（可选，会自动过期）。
+3. `.data/uploads/`、`.data/chunks/` —— 任务输入与未完成分片（可选，会自动清理）。
 
 ## 常见问题
 

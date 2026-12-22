@@ -17,9 +17,15 @@ export const PREVIEW_TOOLS = new Set([
   "image-convert",
   "image-resize",
   "image-shrink",
+  "idphoto",
 ]);
 
-type Props = { toolId: string; file: File; params: Record<string, string> };
+type Props = {
+  toolId: string;
+  file: File;
+  params: Record<string, string>;
+  onHints?: (hints: Record<string, string>) => void;
+};
 
 type Overlay = { url: string; left: number; top: number; width: number; height: number };
 
@@ -56,6 +62,25 @@ async function decodeImage(file: File): Promise<ImageBitmap> {
     return await createImageBitmap(file, { imageOrientation: "from-image" });
   } catch {
     return await createImageBitmap(file);
+  }
+}
+
+type FaceBox = { x: number; y: number; width: number; height: number };
+
+/** 浏览器 Shape Detection API 可用时做人脸提示；不支持时返回 null，不下载额外模型。 */
+async function detectFace(bmp: ImageBitmap): Promise<FaceBox | null> {
+  type DetectorCtor = new (options?: { fastMode?: boolean; maxDetectedFaces?: number }) => {
+    detect(input: CanvasImageSource): Promise<Array<{ boundingBox: FaceBox }>>;
+  };
+  const Ctor = (window as unknown as { FaceDetector?: DetectorCtor }).FaceDetector;
+  if (!Ctor) return null;
+  try {
+    const detector = new Ctor({ fastMode: true, maxDetectedFaces: 1 });
+    const faces = await detector.detect(bmp);
+    const box = faces[0]?.boundingBox;
+    return box && box.width > 0 && box.height > 0 ? box : null;
+  } catch {
+    return null;
   }
 }
 
@@ -298,12 +323,16 @@ function ZoomArea({ state, imgClass }: { state: PreviewState; imgClass: string }
   );
 }
 
-export default function ToolPreview({ toolId, file, params }: Props) {
+export default function ToolPreview({ toolId, file, params, onHints }: Props) {
   const [state, setState] = useState<PreviewState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const blobRef = useRef<string | null>(null);
+  const onHintsRef = useRef(onHints);
+  useEffect(() => {
+    onHintsRef.current = onHints;
+  }, [onHints]);
 
   const takeUrl = (blob: Blob): string => {
     if (blobRef.current) URL.revokeObjectURL(blobRef.current);
@@ -374,6 +403,96 @@ export default function ToolPreview({ toolId, file, params }: Props) {
           } else {
             const bmp = await decodeImage(file);
             if (cancelled) return;
+
+            if (toolId === "idphoto") {
+              const face = await detectFace(bmp);
+              if (cancelled) {
+                bmp.close();
+                return;
+              }
+              const hints: Record<string, string> = face ? {
+                faceX: (face.x / bmp.width).toFixed(5),
+                faceY: (face.y / bmp.height).toFixed(5),
+                faceW: (face.width / bmp.width).toFixed(5),
+                faceH: (face.height / bmp.height).toFixed(5),
+              } : {};
+              onHintsRef.current?.(hints);
+
+              let outW = 295;
+              let outH = 413;
+              if (params.spec === "2inch") { outW = 413; outH = 579; }
+              else if (params.spec === "s2inch") { outW = 413; outH = 531; }
+              else if (params.spec === "custom") {
+                outW = clampInt(params.customW, 80, 2000, 295);
+                outH = clampInt(params.customH, 80, 2000, 413);
+              }
+
+              const faceBox = face && face.width > 0 && face.height > 0 ? {
+                x0: face.x,
+                y0: face.y,
+                x1: face.x + face.width,
+                y1: face.y + face.height,
+              } : null;
+              const subject = faceBox ? (() => {
+                const faceW = faceBox.x1 - faceBox.x0;
+                const faceH = faceBox.y1 - faceBox.y0;
+                const centerX = (faceBox.x0 + faceBox.x1) / 2;
+                const y0 = Math.max(0, faceBox.y0 - faceH * 0.6);
+                const y1 = Math.min(bmp.height - 1, faceBox.y1 + faceH * 3.4);
+                const halfW = Math.max(faceW * 1.6, (y1 - y0) * 0.34);
+                return {
+                  x0: Math.max(0, Math.min(bmp.width - 1, Math.round(centerX - halfW))),
+                  x1: Math.max(0, Math.min(bmp.width - 1, Math.round(centerX + halfW))),
+                  y0: Math.max(0, Math.min(bmp.height - 1, Math.round(y0))),
+                  y1: Math.max(0, Math.min(bmp.height - 1, Math.round(y1))),
+                };
+              })() : {
+                x0: Math.round(bmp.width * 0.15),
+                x1: Math.round(bmp.width * 0.85),
+                y0: Math.round(bmp.height * 0.08),
+                y1: Math.round(bmp.height * 0.94),
+              };
+              const personH = subject.y1 - subject.y0 + 1;
+              const personHeight = clampInt(params.personHeight, 50, 90, 72);
+              const offsetX = clampInt(params.offsetX, -30, 30, 0);
+              const offsetY = clampInt(params.offsetY, -30, 30, 0);
+              const aspect = outW / outH;
+              let cropH = personH / (personHeight / 100);
+              let cropW = cropH * aspect;
+              if (cropW > bmp.width) {
+                cropW = bmp.width;
+                cropH = cropW / aspect;
+              }
+              const cx = (subject.x0 + subject.x1 + 1) / 2 + (offsetX / 100) * cropW;
+              const left = Math.max(0, Math.min(Math.round(cx - cropW / 2), bmp.width - Math.round(cropW)));
+              const top = Math.max(0, Math.min(
+                Math.round(subject.y0 - cropH * 0.1 + (offsetY / 100) * cropH),
+                bmp.height - Math.round(cropH)
+              ));
+              const cw = Math.max(1, Math.min(Math.round(cropW), bmp.width - left));
+              const ch = Math.max(1, Math.min(Math.round(cropH), bmp.height - top));
+              const canvas = document.createElement("canvas");
+              canvas.width = outW;
+              canvas.height = outH;
+              const ctx = canvas.getContext("2d")!;
+              const bg = String(params.bg) === "blue" ? "#438edb"
+                : String(params.bg) === "red" ? "#e8281e" : "#ffffff";
+              ctx.fillStyle = bg;
+              ctx.fillRect(0, 0, outW, outH);
+              ctx.drawImage(bmp, left, top, cw, ch, 0, 0, outW, outH);
+              bmp.close();
+              const blob = await canvasToBlob(canvas, "image/jpeg", 0.88);
+              if (cancelled) return;
+              setState({
+                url: takeUrl(blob),
+                width: outW,
+                height: outH,
+                note: face
+                  ? `已检测到人脸并作为构图参考 · ${outW}×${outH}px 构图示意（正式处理会 AI 换底色）`
+                  : `构图示意 ${outW}×${outH}px；当前浏览器不支持自动人脸检测，正式处理按人物主体自动识别并换底色`,
+              });
+              return;
+            }
 
             if (toolId === "image-watermark") {
               const text = String(params.text ?? "").trim();
