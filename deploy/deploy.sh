@@ -34,6 +34,33 @@ wait_health() {
   return 1
 }
 
+env_value() {
+  local key="$1" line
+  line="$(grep -E "^${key}=" .env | tail -n 1 || true)"
+  line="${line#*=}"
+  line="${line%$'\r'}"
+  line="${line#\"}"; line="${line%\"}"
+  line="${line#\'}"; line="${line%\'}"
+  printf '%s' "$line"
+}
+
+# 新版本会在生产环境拒绝默认或过短凭据。提前校验可在替换容器前失败，
+# 避免镜像已经拉取、数据库已经备份后才发现配置不满足要求。
+validate_runtime_env() {
+  local admin secret
+  admin="$(env_value ADMIN_PASSWORD)"
+  secret="$(env_value AUTH_SECRET)"
+  if [ -z "$admin" ] || [ "$admin" = "admin123" ] || [ "${#admin}" -lt 12 ]; then
+    log "CONFIG ERROR: ADMIN_PASSWORD 必须至少 12 位，且不能使用默认值/admin123"
+    return 1
+  fi
+  if [ -z "$secret" ] || [ "$secret" = "change-me-to-a-long-random-string" ] || [ "${#secret}" -lt 32 ]; then
+    log "CONFIG ERROR: AUTH_SECRET 必须至少 32 位随机字符，且不能使用示例值"
+    return 1
+  fi
+  log "runtime config preflight ok"
+}
+
 backup_db() {
   mkdir -p "$BACKUP_DIR"
   local f="$BACKUP_DIR/easybox-$(date +%F-%H%M%S).sql.gz"
@@ -60,6 +87,7 @@ rollback() {
 
 main() {
   [ -f .env ] || { log ".env missing — create it from env.example first"; exit 1; }
+  validate_runtime_env || { log "deploy aborted before touching the running container"; exit 1; }
   log "target image: $IMAGE"
 
   # 1. 拉新镜像（失败直接退出，线上容器未动）
@@ -89,6 +117,8 @@ main() {
       | xargs -r docker image rm -f || true
   else
     log "health check FAILED after ${HEALTH_WAIT}s"
+    log "recent app logs (tail):"
+    docker compose logs --no-color --tail=100 app || true
     if rollback; then exit 2; else exit 3; fi
   fi
 }
