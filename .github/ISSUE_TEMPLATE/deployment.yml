@@ -1,0 +1,60 @@
+name: 部署问题
+description: 反馈 Docker、MySQL、模型、反向代理或升级问题
+title: "[Deploy] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交日志前请删除主机地址、域名后台、邮箱、账户、密码、AUTH_SECRET、数据库凭据和 SSH 信息。
+        请勿粘贴完整 `.env` 文件。
+  - type: input
+    id: environment
+    attributes:
+      label: 系统与运行方式
+      placeholder: 例如：Ubuntu 24.04 / Docker Compose / 4核8G
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 镜像 tag 或提交
+      placeholder: 例如：sha-7ab0c0c
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 失败阶段
+      options:
+        - 构建镜像
+        - 拉取镜像
+        - 启动 MySQL
+        - 应用启动或健康检查
+        - 模型下载或工具不可用
+        - 反向代理、HTTPS 或大文件上传
+        - 升级或回滚
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 说明实际操作、预期和失败现象。
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志
+      description: 可运行 docker compose logs --no-color --tail=100 app，并删除邮箱、令牌和主机信息。
+      render: shell
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交确认
+      options:
+        - label: 我已查阅 docs/DEPLOY.md
+          required: true
+        - label: 日志和截图中不包含密钥、密码、邮箱或真实用户文件
+          required: true

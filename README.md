@@ -1,8 +1,17 @@
 # EasyBox
 
+[![CI](https://github.com/easysir10/easy-box/actions/workflows/ci.yml/badge.svg)](https://github.com/easysir10/easy-box/actions/workflows/ci.yml)
+[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-blue.svg)](LICENSE)
+[![Next.js 15](https://img.shields.io/badge/Next.js-15-000000.svg)](https://nextjs.org/)
+[![Website](https://img.shields.io/badge/website-box.easysir10.com-0ea5e9.svg)](https://box.easysir10.com)
+
 EasyBox 是一套面向日常文件处理场景的免费在线工具箱，提供视频压缩与转码、PDF 处理、图片批量处理、OCR、证件照、Office 转 PDF、音频处理和视频字幕等功能。
 
 项目采用 AGPL-3.0-only 许可证。在线服务不提供站内支付、充值或卡密兑换，全部工具在每日免费额度内使用。
+
+在线体验：[https://box.easysir10.com](https://box.easysir10.com)
+
+![EasyBox 首页](docs/assets/home.png)
 
 ## 功能
 
@@ -13,6 +22,10 @@ EasyBox 是一套面向日常文件处理场景的免费在线工具箱，提供
 - Office 转 PDF、音频裁剪和格式转换
 
 所有文件处理均在服务端完成，部分质量检查、证件照和抠图修边在浏览器本地完成。OCR、抠图和字幕识别默认使用本地模型。
+
+### 工具页预览
+
+![EasyBox 图片批量压缩工具页](docs/assets/tool-page.png)
 
 ## 免费额度
 
@@ -117,7 +130,7 @@ scripts/            模型下载与冒烟测试
 
 ## 参与贡献
 
-提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。安全漏洞请按照 [SECURITY.md](SECURITY.md) 私下报告，不要先公开创建 Issue。
+提交代码前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。使用与支持渠道见 [SUPPORT.md](SUPPORT.md)，安全漏洞请按照 [SECURITY.md](SECURITY.md) 私下报告，不要先公开创建 Issue。
 
 ## 联系
 

@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
     "postinstall": "node scripts/copy-pdf-worker.mjs",
-    "download:models": "node scripts/download-models.mjs"
+    "download:models": "node scripts/download-models.mjs",
+    "generate:og": "node scripts/generate-og.mjs"
   },
   "dependencies": {
     "docx": "^9.18.0",

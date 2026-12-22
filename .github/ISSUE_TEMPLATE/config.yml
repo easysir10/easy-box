@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私下报告
+    url: https://github.com/easysir10/easy-box/security/policy
+    about: 请不要在公开 Issue 中披露漏洞、密钥或真实用户文件。
+  - name: 查看部署文档
+    url: https://github.com/easysir10/easy-box/blob/main/docs/DEPLOY.md
+    about: 部署、反向代理、环境变量和模型依赖问题请先查阅文档。

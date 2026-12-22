@@ -1,0 +1,45 @@
+name: 功能建议
+description: 提议新工具、体验改进或自托管能力
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请优先描述要解决的实际问题，而不是只给出实现方式。免费项目会根据使用频率、维护成本和资源消耗决定优先级。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景和问题
+      description: 谁在什么情况下遇到了什么困难？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 描述期望的输入、输出、参数或页面流程。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 现有替代方式
+      description: 目前你如何完成这件事？现有工具为什么不够用？
+  - type: dropdown
+    id: contribution
+    attributes:
+      label: 你是否愿意参与贡献
+      options:
+        - 可以提供更多案例和测试文件
+        - 可以参与测试
+        - 可以提交代码
+        - 仅提出建议
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 可提供脱敏示例、体积限制、目标软件或参考产品。
