@@ -2,15 +2,40 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import "./globals.css";
-import { SITE } from "@/lib/site";
+import { SITE, SITE_URL } from "@/lib/site";
 import BrandLogo from "@/components/BrandLogo";
 import UserStatus from "@/components/UserStatus";
 import FeedbackFab from "@/components/FeedbackFab";
 import AnalyticsTracker from "@/components/AnalyticsTracker";
 
 export const metadata: Metadata = {
-  title: `${SITE.name} · 在线工具箱`,
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: `${SITE.name} · 免费在线文件处理工具箱`,
+    template: `%s · ${SITE.name}`,
+  },
   description: SITE.description,
+  applicationName: SITE.name,
+  openGraph: {
+    type: "website",
+    locale: "zh_CN",
+    url: SITE_URL,
+    siteName: SITE.name,
+    title: `${SITE.name} · 免费在线文件处理工具箱`,
+    description: SITE.description,
+    images: [{
+      url: "/og-image.png",
+      width: 1280,
+      height: 640,
+      alt: `${SITE.name}：视频、PDF、图片、OCR、字幕与 Office 转换工具`,
+    }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: `${SITE.name} · 免费在线文件处理工具箱`,
+    description: SITE.description,
+    images: ["/og-image.png"],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

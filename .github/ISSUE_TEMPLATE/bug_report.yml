@@ -1,0 +1,67 @@
+name: 问题反馈
+description: 报告可以复现的工具处理、页面或账号问题
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请删除文件名、邮箱、IP、密钥、真实合同或证件等敏感信息。
+        安全漏洞请不要使用公开 Issue，请按照 SECURITY.md 私下报告。
+  - type: input
+    id: tool
+    attributes:
+      label: 涉及工具或页面
+      placeholder: 例如：图片压到指定大小、/tasks、登录弹窗
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 使用环境
+      options:
+        - 正式站点 box.easysir10.com
+        - 自行部署
+        - 本地开发
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序描述操作，使用测试文件或脱敏素材。
+      placeholder: |
+        1. 打开……
+        2. 上传……
+        3. 选择参数……
+        4. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果和错误信息
+      description: 如有错误提示、失败阶段或控制台信息，请粘贴脱敏后的内容。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本或提交
+      placeholder: 自部署用户可填写 git commit 或镜像 tag
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交确认
+      options:
+        - label: 我已搜索现有 Issue，确认不是重复问题
+          required: true
+        - label: 我提交的内容不包含真实密钥、用户文件或未脱敏个人信息
+          required: true
