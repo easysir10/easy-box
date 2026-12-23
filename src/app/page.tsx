@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { SITE } from "@/lib/site";
 import {
@@ -11,6 +12,10 @@ import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 import PriceBadge, { accessAccentClass } from "@/components/PriceBadge";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+};
 
 export default async function Home() {
   const active = TOOLS.filter((t) => t.enabled);

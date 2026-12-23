@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTool, TOOLS } from "@/lib/pricing";
-import { SITE } from "@/lib/site";
+import { SITE, SITE_URL } from "@/lib/site";
 import ToolRunner from "@/components/ToolRunner";
 import ToolIcon, { getCategoryTheme } from "@/components/ToolIcon";
 import PriceBadge, { accessAccentClass } from "@/components/PriceBadge";
@@ -18,6 +18,7 @@ export async function generateMetadata({
   return {
     title: `${tool.name} · ${SITE.name}`,
     description: tool.desc,
+    alternates: { canonical: `${SITE_URL}/tools/${tool.id}` },
   };
 }
 

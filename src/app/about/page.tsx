@@ -1,8 +1,11 @@
 import Link from "next/link";
-import { SITE } from "@/lib/site";
+import { SITE, SITE_URL } from "@/lib/site";
 import { TOOLS } from "@/lib/pricing";
 
-export const metadata = { title: "关于项目" };
+export const metadata = {
+  title: "关于项目",
+  alternates: { canonical: `${SITE_URL}/about` },
+};
 
 export default function AboutPage() {
   const enabled = TOOLS.filter((tool) => tool.enabled).length;

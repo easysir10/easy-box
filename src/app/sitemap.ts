@@ -4,7 +4,7 @@ import { SCENARIOS } from "@/lib/scenarios";
 import { SITE_URL } from "@/lib/site";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const staticPaths = ["", "/about", "/privacy", "/terms", "/feedback", "/tasks", "/solutions"];
+  const staticPaths = ["", "/about", "/privacy", "/terms", "/solutions"];
   const lastModified = new Date();
   return [
     ...staticPaths.map((p) => ({ url: `${SITE_URL}${p}`, lastModified })),

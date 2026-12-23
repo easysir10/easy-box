@@ -3,7 +3,10 @@ import FeedbackClient from "@/components/FeedbackClient";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "反馈与建议" };
+export const metadata = {
+  title: "反馈与建议",
+  robots: { index: false, follow: false },
+};
 
 export default function FeedbackPage() {
   return (
