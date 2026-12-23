@@ -8,6 +8,10 @@ import UserStatus from "@/components/UserStatus";
 import FeedbackFab from "@/components/FeedbackFab";
 import AnalyticsTracker from "@/components/AnalyticsTracker";
 
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION?.trim();
+const bingVerification = process.env.BING_SITE_VERIFICATION?.trim();
+const baiduVerification = process.env.BAIDU_SITE_VERIFICATION?.trim();
+
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
@@ -35,6 +39,17 @@ export const metadata: Metadata = {
     title: `${SITE.name} · 免费在线文件处理工具箱`,
     description: SITE.description,
     images: ["/og-image.png"],
+  },
+  verification: {
+    ...(googleVerification ? { google: googleVerification } : {}),
+    ...(bingVerification || baiduVerification
+      ? {
+          other: {
+            ...(bingVerification ? { "msvalidate.01": bingVerification } : {}),
+            ...(baiduVerification ? { "baidu-site-verification": baiduVerification } : {}),
+          },
+        }
+      : {}),
   },
 };
 

@@ -1,7 +1,10 @@
 import Link from "next/link";
-import { SITE } from "@/lib/site";
+import { SITE, SITE_URL } from "@/lib/site";
 
-export const metadata = { title: "服务条款" };
+export const metadata = {
+  title: "服务条款",
+  alternates: { canonical: `${SITE_URL}/terms` },
+};
 
 const UPDATED = "2026 年 12 月 22 日";
 
